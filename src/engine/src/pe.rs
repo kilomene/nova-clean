@@ -175,10 +175,7 @@ pub fn parse_pe(b: &[u8]) -> Result<Option<PeInfo>, PeError> {
         if off + 8 > opt + opt_size {
             return (0, 0);
         }
-        (
-            u32le(b, off).unwrap_or(0),
-            u32le(b, off + 4).unwrap_or(0),
-        )
+        (u32le(b, off).unwrap_or(0), u32le(b, off + 4).unwrap_or(0))
     };
     let (export_rva, _export_size) = dir(0);
     let (import_rva, _import_size) = dir(1);
@@ -226,13 +223,20 @@ pub fn parse_pe(b: &[u8]) -> Result<Option<PeInfo>, PeError> {
 
     let entry_in_rwx_section = sections.iter().any(|s| {
         entry_point_rva >= s.virtual_address
-            && entry_point_rva < s.virtual_address.saturating_add(s.virtual_size.max(s.raw_size))
+            && entry_point_rva
+                < s.virtual_address
+                    .saturating_add(s.virtual_size.max(s.raw_size))
             && s.rwx()
     });
-    let entry_in_last_section = sections.last().map(|s| {
-        entry_point_rva >= s.virtual_address
-            && entry_point_rva < s.virtual_address.saturating_add(s.virtual_size.max(s.raw_size))
-    }).unwrap_or(false);
+    let entry_in_last_section = sections
+        .last()
+        .map(|s| {
+            entry_point_rva >= s.virtual_address
+                && entry_point_rva
+                    < s.virtual_address
+                        .saturating_add(s.virtual_size.max(s.raw_size))
+        })
+        .unwrap_or(false);
 
     // Imports.
     let mut imported_dlls = Vec::new();
@@ -259,7 +263,11 @@ pub fn parse_pe(b: &[u8]) -> Result<Option<PeInfo>, PeError> {
                 let thunk_rva = if oft_rva != 0 { oft_rva } else { ft_rva };
                 if let Some(mut toff) = rva_to_offset(&sections, thunk_rva) {
                     let step = if is_64bit { 8 } else { 4 };
-                    let ordinal_flag: u64 = if is_64bit { 0x8000_0000_0000_0000 } else { 0x8000_0000 };
+                    let ordinal_flag: u64 = if is_64bit {
+                        0x8000_0000_0000_0000
+                    } else {
+                        0x8000_0000
+                    };
                     for _ in 0..MAX_THUNKS {
                         let val = if is_64bit {
                             u64le(b, toff).unwrap_or(0)
@@ -347,12 +355,12 @@ pub(crate) mod tests {
         v[sec + 16..sec + 20].copy_from_slice(&0x400u32.to_le_bytes()); // raw size
         v[sec + 20..sec + 24].copy_from_slice(&0x200u32.to_le_bytes()); // raw ptr
         v[sec + 36..sec + 40].copy_from_slice(&0x6000_0020u32.to_le_bytes()); // R+X
-        // Import descriptor at file offset 0x300 (RVA 0x1100)
+                                                                              // Import descriptor at file offset 0x300 (RVA 0x1100)
         let d = 0x300;
         v[d..d + 4].copy_from_slice(&0x1140u32.to_le_bytes()); // OFT RVA
         v[d + 12..d + 16].copy_from_slice(&0x1180u32.to_le_bytes()); // name RVA
         v[d + 16..d + 20].copy_from_slice(&0x1160u32.to_le_bytes()); // FT RVA
-        // OFT at 0x340: [name RVA 0x11A0, ordinal, 0]
+                                                                     // OFT at 0x340: [name RVA 0x11A0, ordinal, 0]
         let oft = 0x340;
         v[oft..oft + 8].copy_from_slice(&0x11A0u64.to_le_bytes());
         v[oft + 8..oft + 16].copy_from_slice(&0x8000_0000_0000_0042u64.to_le_bytes());
