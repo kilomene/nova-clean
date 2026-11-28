@@ -1,0 +1,50 @@
+namespace NovaClean.Desktop.ViewModels;
+
+public sealed class UpdatesViewModel : ViewModelBase
+{
+    private string _engineVersion = "—";
+    public string EngineVersion { get => _engineVersion; private set => Set(ref _engineVersion, value); }
+
+    private string _definitionsVersion = "—";
+    public string DefinitionsVersion { get => _definitionsVersion; private set => Set(ref _definitionsVersion, value); }
+
+    private string _checkResult = "No update check has been run in this session.";
+    public string CheckResult { get => _checkResult; private set => Set(ref _checkResult, value); }
+
+    public AsyncRelayCommand CheckCommand { get; }
+    public AsyncRelayCommand RefreshCommand { get; }
+
+    public UpdatesViewModel()
+    {
+        CheckCommand = new AsyncRelayCommand(CheckAsync, delegate (Exception ex) { StatusMessage = ex.Message; });
+        RefreshCommand = new AsyncRelayCommand(LoadAsync, delegate (Exception ex) { StatusMessage = ex.Message; });
+    }
+
+    public override async Task LoadAsync()
+    {
+        await TryServiceAsync(async delegate
+        {
+            var health = await Client.HealthAsync();
+            EngineVersion = health.EngineAvailable
+                ? (health.EngineVersion.Length > 0 ? health.EngineVersion : "Available (version not reported)")
+                : "Not installed — " + health.EngineState;
+            DefinitionsVersion = health.DefinitionsVersion.Length > 0 ? health.DefinitionsVersion : "Not reported";
+        });
+        if (IsPreview)
+        {
+            EngineVersion = "0.1.0 (SAMPLE)";
+            DefinitionsVersion = "SAMPLE-2026.11.28";
+        }
+    }
+
+    private async Task CheckAsync()
+    {
+        await TryServiceAsync(async delegate
+        {
+            var result = await Client.UpdatesCheckAsync();
+            CheckResult = "[" + result.State + "] " + result.Message;
+        });
+        if (IsOffline) CheckResult = "Service offline — no update check was performed.";
+        if (IsPreview) CheckResult = "[not-configured] DESIGN PREVIEW sample: no update source is configured.";
+    }
+}
