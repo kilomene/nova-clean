@@ -1,5 +1,5 @@
 ; NOVA Clean — Inno Setup installer script (Phase 7)
-; Version 0.1.1 · Publisher: Nova Inc
+; Version 0.1.2 · Publisher: Nova Inc
 ;
 ; UNSIGNED DEVELOPMENT BUILD NOTICE:
 ; This installer and the binaries it installs are UNSIGNED development builds.
@@ -45,7 +45,7 @@
 ; KEPT by default; removal is offered as an explicit owner choice (see [Code]).
 
 #define MyAppName "NOVA Clean"
-#define MyAppVersion "0.1.1"
+#define MyAppVersion "0.1.2"
 #define MyAppPublisher "Nova Inc"
 #define MyAppExeName "NovaClean.exe"
 #define MyServiceExeName "NovaCleanService.exe"
