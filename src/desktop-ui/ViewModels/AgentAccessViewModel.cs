@@ -25,8 +25,15 @@ public sealed class AgentAccessViewModel : ViewModelBase
     private string _listenerState = "Unknown";
     public string ListenerState { get => _listenerState; private set => Set(ref _listenerState, value); }
 
-    private string _tunnelState = "Tunnel: not configured (foundation build)";
+    private string _tunnelState = "Tunnel: unknown";
     public string TunnelState { get => _tunnelState; private set => Set(ref _tunnelState, value); }
+
+    private bool _tunnelEnabled;
+    public bool TunnelEnabled
+    {
+        get => _tunnelEnabled;
+        set { if (Set(ref _tunnelEnabled, value) && !_loading) _ = SaveTunnelEnabledAsync(value); }
+    }
 
     private string _gateState = "Unknown";
     public string GateState { get => _gateState; private set => Set(ref _gateState, value); }
@@ -88,12 +95,16 @@ public sealed class AgentAccessViewModel : ViewModelBase
 
     private void OnError(Exception ex) { StatusMessage = ex.Message; }
 
+    private bool _tunnelEnabledSetting;
+
     public override async Task LoadAsync()
     {
         _loading = true;
         AgentStatusResult? status = null;
         await TryServiceAsync(async delegate
         {
+            var settings = await Client.GetSettingsAsync();
+            _tunnelEnabledSetting = settings.AgentTunnelEnabled;
             status = await Client.AgentStatusAsync();
             var audit = await Client.AgentAuditAsync(50);
             AuditEntries.Clear();
@@ -113,7 +124,12 @@ public sealed class AgentAccessViewModel : ViewModelBase
             : status.ListenerRunning
                 ? "RUNNING on http://" + status.BindAddress + ":" + status.Port + " (localhost only)"
                 : "Not running (Agent Access is " + (status.Enabled ? "enabled but the listener is down" : "disabled") + ").";
-        TunnelState = "Tunnel: not configured (foundation build) — the API is reachable from this machine only.";
+        TunnelState = "Tunnel [" + status.TunnelState + "] " + status.TunnelHostname +
+            (status.PairedSessions > 0 ? " · paired agent sessions: " + status.PairedSessions : "") +
+            (string.IsNullOrWhiteSpace(status.TunnelDetail) ? "" : " — " + status.TunnelDetail);
+        _loading = true;
+        TunnelEnabled = _tunnelEnabledSetting;
+        _loading = false;
         PendingPlanId = status.PendingPlanId;
         Raise(nameof(HasPendingPlan));
         PendingPlanSummary = status.PlanProposed
@@ -124,6 +140,19 @@ public sealed class AgentAccessViewModel : ViewModelBase
             : status.ConsentGranted
                 ? "Gate OPEN — you approved this plan. The agent may execute it once; consent is then consumed."
                 : "Gate CLOSED — a plan is proposed and waiting for YOUR approval here. The agent cannot approve its own plan.";
+    }
+
+    private async Task SaveTunnelEnabledAsync(bool value)
+    {
+        _tunnelEnabledSetting = value;
+        await TryServiceAsync(async delegate
+        {
+            await Client.SetSettingsAsync(b => b.Set("agentTunnelEnabled", value));
+            StatusMessage = value
+                ? "Tunnel enabled — the service supervises cloudflared for win-agt.novamail.store (state shown above; missing cloudflared/config is reported honestly)."
+                : "Tunnel disabled — cloudflared is stopped; the API is reachable from this machine only.";
+        });
+        await LoadAsync();
     }
 
     private async Task SaveEnabledAsync(bool value)
