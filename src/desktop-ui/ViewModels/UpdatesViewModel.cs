@@ -16,8 +16,8 @@ public sealed class UpdatesViewModel : ViewModelBase
 
     public UpdatesViewModel()
     {
-        CheckCommand = new AsyncRelayCommand(CheckAsync, delegate (Exception ex) { StatusMessage = ex.Message; });
-        RefreshCommand = new AsyncRelayCommand(LoadAsync, delegate (Exception ex) { StatusMessage = ex.Message; });
+        CheckCommand = new AsyncRelayCommand(delegate (object? _) { return CheckAsync(); }, delegate (Exception ex) { StatusMessage = ex.Message; });
+        RefreshCommand = new AsyncRelayCommand(delegate (object? _) { return LoadAsync(); }, delegate (Exception ex) { StatusMessage = ex.Message; });
     }
 
     public override async Task LoadAsync()
