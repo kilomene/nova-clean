@@ -2,36 +2,42 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              Background="{StaticResource Nova.Background}">
-  <StackPanel Margin="{StaticResource Nova.Padding.Page}">
-    <TextBlock Text="Updates" Style="{StaticResource Nova.Text.Display}"/>
-    <Border Style="{StaticResource Nova.Card}" Margin="0,12,0,0" Background="{StaticResource Nova.Red}"
-            Visibility="{Binding IsOffline, Converter={StaticResource BoolToVis}}">
-      <TextBlock Text="{Binding StatusMessage}" Style="{StaticResource Nova.Text.Body}" Foreground="White"/>
-    </Border>
-    <Border Style="{StaticResource Nova.Card.Raised}" Margin="0,16,0,0">
-      <StackPanel>
-        <StackPanel Orientation="Horizontal">
-          <Border Style="{StaticResource Nova.GlassTile}"><Grid><Ellipse Fill="{StaticResource Nova.GlassHighlight}" Width="18" Height="9" VerticalAlignment="Top" Margin="0,3,0,0"/><Path Style="{StaticResource Nova.IconGlyph}" Data="{StaticResource Icon.Update}"/></Grid></Border>
-          <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
-            <TextBlock Text="Engine and definitions" Style="{StaticResource Nova.Text.Heading}"/>
-            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-              <TextBlock Text="Engine: " Style="{StaticResource Nova.Text.BodySecondary}"/>
-              <TextBlock Text="{Binding EngineVersion}" Style="{StaticResource Nova.Text.BodySecondary}"/>
-            </StackPanel>
-            <StackPanel Orientation="Horizontal">
-              <TextBlock Text="Definitions: " Style="{StaticResource Nova.Text.BodySecondary}"/>
-              <TextBlock Text="{Binding DefinitionsVersion}" Style="{StaticResource Nova.Text.BodySecondary}"/>
+  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="{StaticResource Nova.Padding.Page}">
+      <TextBlock Text="Updates" Style="{StaticResource Nova.Text.Display}"/>
+      <Border Style="{StaticResource Nova.Card}" Margin="0,12,0,0" Background="{StaticResource Nova.Red}"
+              Visibility="{Binding IsOffline, Converter={StaticResource BoolToVis}}">
+        <TextBlock Text="{Binding StatusMessage}" Style="{StaticResource Nova.Text.Body}" Foreground="White"/>
+      </Border>
+      <Border Style="{StaticResource Nova.Card.Raised}" Margin="0,16,0,0">
+        <StackPanel>
+          <StackPanel Orientation="Horizontal">
+            <Image Style="{StaticResource Nova.Icon.Card}" Source="pack://application:,,,/Assets/icons/icon-update.png"/>
+            <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
+              <TextBlock Text="Engine and definitions" Style="{StaticResource Nova.Text.Heading}"/>
+              <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                <TextBlock Text="Engine: " Style="{StaticResource Nova.Text.BodySecondary}"/>
+                <TextBlock Text="{Binding EngineVersion}" Style="{StaticResource Nova.Text.BodySecondary}"/>
+              </StackPanel>
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="Definitions: " Style="{StaticResource Nova.Text.BodySecondary}"/>
+                <TextBlock Text="{Binding DefinitionsVersion}" Style="{StaticResource Nova.Text.BodySecondary}"/>
+              </StackPanel>
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="Service: " Style="{StaticResource Nova.Text.BodySecondary}"/>
+                <TextBlock Text="{Binding ServiceVersion}" Style="{StaticResource Nova.Text.BodySecondary}"/>
+              </StackPanel>
             </StackPanel>
           </StackPanel>
+          <Border Style="{StaticResource Nova.Divider}"/>
+          <TextBlock Text="{Binding CheckResult}" Style="{StaticResource Nova.Text.Body}"/>
+          <TextBlock Text="Signed-manifest verification lives in the Rust updater. This build ships with no update source configured, so the honest result of a check is 'not configured' — nothing is downloaded or applied from here." Style="{StaticResource Nova.Text.Caption}" Margin="0,8,0,0"/>
+          <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+            <Button Content="Check for updates" Style="{StaticResource Nova.Button.Primary}" Command="{Binding CheckCommand}" Margin="0,0,8,0"/>
+            <Button Content="Refresh" Style="{StaticResource Nova.Button.Secondary}" Command="{Binding RefreshCommand}"/>
+          </StackPanel>
         </StackPanel>
-        <Border Style="{StaticResource Nova.Divider}"/>
-        <TextBlock Text="{Binding CheckResult}" Style="{StaticResource Nova.Text.Body}"/>
-        <TextBlock Text="Signed-manifest verification lives in the Rust updater. This build ships with no update source configured, so the honest result of a check is 'not configured' — nothing is downloaded or applied from here." Style="{StaticResource Nova.Text.Caption}" Margin="0,8,0,0"/>
-        <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
-          <Button Content="Check for updates" Style="{StaticResource Nova.Button.Primary}" Command="{Binding CheckCommand}" Margin="0,0,8,0"/>
-          <Button Content="Refresh" Style="{StaticResource Nova.Button.Secondary}" Command="{Binding RefreshCommand}"/>
-        </StackPanel>
-      </StackPanel>
-    </Border>
-  </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
 </UserControl>
