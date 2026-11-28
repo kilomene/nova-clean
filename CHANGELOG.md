@@ -23,6 +23,16 @@ All notable changes to NOVA Clean are documented here.
   `engine\nova-clean-engine.exe` are all present in the payload.
   The Inno script installs the full payload recursively.
 
+### Added — runtime smoke test gates the release (owner requirement)
+- The release workflow now **installs the freshly built installer on
+  the Windows CI runner and proves it runs** before anything is
+  published: silent install → installed-tree completeness assertion →
+  service exists / Automatic / reaches **Running** (startup log checked,
+  resolved engine path recorded) → installed engine detects the EICAR
+  test file → desktop app launched, **still alive after 15 s**, and no
+  `ui-crash.log` written. Any failure fails the workflow and **no
+  release is published**. Compile-green alone no longer ships.
+
 ### Added — no more silent failure
 - **Desktop app:** global exception handling registered from a static
   constructor (DispatcherUnhandledException + AppDomain.UnhandledException
