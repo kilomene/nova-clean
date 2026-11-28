@@ -14,7 +14,7 @@ public sealed class ThreatsViewModel : ViewModelBase
 
     public ThreatsViewModel()
     {
-        RefreshCommand = new AsyncRelayCommand(LoadAsync, delegate (Exception ex) { StatusMessage = ex.Message; });
+        RefreshCommand = new AsyncRelayCommand(delegate (object? _) { return LoadAsync(); }, delegate (Exception ex) { StatusMessage = ex.Message; });
     }
 
     public override async Task LoadAsync()
