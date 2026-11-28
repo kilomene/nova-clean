@@ -1,6 +1,11 @@
 //! Service-facing engine binary — implements the exact CLI contract the
 //! Windows service's EngineBridge expects:
 //!
+//!   nova-clean-engine verify-update <manifest> <key-file>
+//!                              -> verifies the signed update manifest with
+//!                                 the engine's HMAC verifier; prints
+//!                                 "update_manifest=valid" (exit 0) or
+//!                                 "update_manifest=invalid error=<e>" (exit 2)
 //!   nova-clean-engine version          -> prints version on stdout, exit 0
 //!   nova-clean-engine scan-file <path> -> prints ONE JSON object:
 //!        {"verdict":"clean"|"malicious"|"suspicious","name":"...",
@@ -12,6 +17,7 @@
 //! The operator CLI (batch scans, quarantine management) is novaclean-cli.
 
 use novaclean_engine::scanner::{scan_bytes, Verdict};
+use novaclean_engine::updates::{parse_manifest, verify_manifest};
 use std::process::ExitCode;
 
 fn json_escape(s: &str) -> String {
@@ -36,6 +42,28 @@ fn main() -> ExitCode {
         Some("version") => {
             println!("{}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
+        }
+        Some("verify-update") => {
+            let (Some(mf), Some(kf)) = (args.get(2), args.get(3)) else {
+                eprintln!("usage: nova-clean-engine verify-update <manifest> <key-file>");
+                return ExitCode::from(64);
+            };
+            let text = std::fs::read_to_string(mf).unwrap_or_default();
+            let key = std::fs::read(kf).unwrap_or_default();
+            let today = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() / 86_400)
+                .unwrap_or(0);
+            match parse_manifest(&text).and_then(|m| verify_manifest(&m, &key, today)) {
+                Ok(()) => {
+                    println!("update_manifest=valid");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    println!("update_manifest=invalid error={e}");
+                    ExitCode::from(2)
+                }
+            }
         }
         Some("scan-file") => {
             let Some(path) = args.get(2) else {
