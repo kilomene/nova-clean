@@ -21,8 +21,24 @@ public abstract class ViewModelBase : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 
     private string _serviceState = "Offline";
-    /// <summary>Online | Offline | DesignPreview. Views show an honest offline banner unless Online.</summary>
-    public string ServiceState { get => _serviceState; protected set => Set(ref _serviceState, value); }
+    /// <summary>Online | Offline | DesignPreview. Views show an honest offline banner unless Online.
+    /// The setter also raises IsOffline/IsPreview: those are computed properties, and
+    /// without the explicit notifications their bindings evaluated once at first
+    /// render (when the state is still the initial "Offline") and stuck — the red
+    /// offline banner stayed visible over live data with a "Live data" message,
+    /// caught in the v0.1.2 smoke screenshots after the first gated publish.</summary>
+    public string ServiceState
+    {
+        get => _serviceState;
+        protected set
+        {
+            if (Set(ref _serviceState, value))
+            {
+                Raise(nameof(IsOffline));
+                Raise(nameof(IsPreview));
+            }
+        }
+    }
 
     public bool IsOffline => ServiceState == "Offline";
     public bool IsPreview => ServiceState == "DesignPreview";
