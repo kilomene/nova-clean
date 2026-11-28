@@ -93,6 +93,16 @@ engine EICAR, normal-launch aliveness) all remain.
   `$LASTEXITCODE` after every command, after a pwsh step masked the
   publish failure behind a later success and surfaced it as a staging
   error instead.
+- **Second CI attempt also failed at the gate and published nothing:**
+  install, installed-tree, service and engine-EICAR steps all passed,
+  but the desktop smoke run exited in about a second and wrote no
+  result — the app's fatal-error handler was shutting the process down
+  mid-run before the smoke driver could report. In smoke mode the
+  handler now logs and lets the driver finish (the crash log's
+  existence still fails the gate), the smoke driver writes a
+  preliminary result file before doing anything risky, and the
+  workflow uploads the ProgramData logs (crash log + startup trace)
+  as artifacts so a failure is diagnosable instead of silent.
 
 ## [0.1.1] — 2026-11-28 — the build that actually starts
 
