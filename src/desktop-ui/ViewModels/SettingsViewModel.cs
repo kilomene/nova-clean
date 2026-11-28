@@ -1,0 +1,121 @@
+using System.Collections.ObjectModel;
+
+namespace NovaClean.Desktop.ViewModels;
+
+public sealed class SettingsViewModel : ViewModelBase
+{
+    private bool _loading;
+
+    private bool _realTimeProtection;
+    public bool RealTimeProtection
+    {
+        get => _realTimeProtection;
+        set { if (Set(ref _realTimeProtection, value) && !_loading) _ = SaveBoolAsync("realTimeProtection", value); }
+    }
+
+    private bool _scheduledScanEnabled;
+    public bool ScheduledScanEnabled
+    {
+        get => _scheduledScanEnabled;
+        set { if (Set(ref _scheduledScanEnabled, value) && !_loading) _ = SaveBoolAsync("scheduledScanEnabled", value); }
+    }
+
+    private string _scheduledScanTime = "02:00";
+    public string ScheduledScanTime
+    {
+        get => _scheduledScanTime;
+        set { if (Set(ref _scheduledScanTime, value) && !_loading) _ = SaveTimeAsync(value); }
+    }
+
+    private bool _cloudReputation;
+    public bool CloudReputation
+    {
+        get => _cloudReputation;
+        set { if (Set(ref _cloudReputation, value) && !_loading) _ = SaveBoolAsync("cloudReputation", value); }
+    }
+
+    public ObservableCollection<string> Exclusions { get; } = new ObservableCollection<string>();
+
+    private string _newExclusion = "";
+    public string NewExclusion { get => _newExclusion; set => Set(ref _newExclusion, value); }
+
+    public AsyncRelayCommand AddExclusionCommand { get; }
+    public AsyncRelayCommand RemoveExclusionCommand { get; }
+    public AsyncRelayCommand RefreshCommand { get; }
+
+    /// <summary>DESIGN PREVIEW — local UI only, never sent to the service. Default off.</summary>
+    public bool DesignPreview
+    {
+        get => AppServices.DesignPreview;
+        set { AppServices.DesignPreview = value; Raise(); }
+    }
+
+    public SettingsViewModel()
+    {
+        RefreshCommand = new AsyncRelayCommand(LoadAsync, OnError);
+        AddExclusionCommand = new AsyncRelayCommand(async delegate
+        {
+            string path = NewExclusion.Trim();
+            if (path.Length == 0 || Exclusions.Contains(path)) return;
+            Exclusions.Add(path);
+            NewExclusion = "";
+            await SaveExclusionsAsync();
+        }, OnError);
+        RemoveExclusionCommand = new AsyncRelayCommand(async delegate (object? p)
+        {
+            if (p is string s) Exclusions.Remove(s);
+            await SaveExclusionsAsync();
+        }, OnError);
+    }
+
+    private void OnError(Exception ex) { StatusMessage = ex.Message; }
+
+    public override async Task LoadAsync()
+    {
+        _loading = true;
+        await TryServiceAsync(async delegate
+        {
+            var s = await Client.GetSettingsAsync();
+            RealTimeProtection = s.RealTimeProtection;
+            ScheduledScanEnabled = s.ScheduledScanEnabled;
+            ScheduledScanTime = s.ScheduledScanTime;
+            CloudReputation = s.CloudReputation;
+            Exclusions.Clear();
+            foreach (string e in s.Exclusions) Exclusions.Add(e);
+        });
+        _loading = false;
+    }
+
+    private async Task SaveBoolAsync(string key, bool value)
+    {
+        await TryServiceAsync(async delegate
+        {
+            await Client.SetSettingsAsync(b => b.Set(key, value));
+            StatusMessage = "Setting saved: " + key + " = " + value + ".";
+        });
+    }
+
+    private async Task SaveTimeAsync(string value)
+    {
+        if (value.Length != 5 || !TimeSpan.TryParse(value, out _))
+        {
+            StatusMessage = "Scheduled scan time must be HH:mm (24-hour), e.g. 02:00.";
+            return;
+        }
+        await TryServiceAsync(async delegate
+        {
+            await Client.SetSettingsAsync(b => b.Set("scheduledScanTime", value));
+            StatusMessage = "Scheduled scan time saved: " + value + ".";
+        });
+    }
+
+    private async Task SaveExclusionsAsync()
+    {
+        string[] snapshot = Exclusions.ToArray();
+        await TryServiceAsync(async delegate
+        {
+            await Client.SetSettingsAsync(b => b.Set("exclusions", snapshot));
+            StatusMessage = "Exclusions saved (" + snapshot.Length + ").";
+        });
+    }
+}
