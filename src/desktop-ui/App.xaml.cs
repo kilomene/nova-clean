@@ -30,6 +30,12 @@ public partial class App : Application
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
     }
 
+    /// <summary>True while the hidden CI smoke mode (--smoke-test) runs: errors
+    /// are logged and reported in smoke-result.json, never shown as dialogs
+    /// (a modal dialog in the CI runner's non-interactive session would hang
+    /// the gate instead of failing it).</summary>
+    public static bool SmokeMode { get; private set; }
+
     public App()
     {
         InitializeComponent();
@@ -43,8 +49,29 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        if (Array.IndexOf(e.Args, "--smoke-test") >= 0)
+        {
+            SmokeMode = true;
+            StartupUri = null; // the smoke driver creates its own window
+            base.OnStartup(e);
+            WriteStartupTrace("smoke mode: gated smoke test starting");
+            _ = RunSmokeAsync(e.Args);
+            return;
+        }
         base.OnStartup(e);
         WriteStartupTrace("OnStartup completed (StartupUri window requested)");
+    }
+
+    private async Task RunSmokeAsync(string[] args)
+    {
+        int code;
+        try { code = await SmokeTest.RunAsync(args); }
+        catch (Exception ex)
+        {
+            WriteCrashLog("smoke mode failure", ex);
+            code = 3;
+        }
+        Shutdown(code);
     }
 
     /// <summary>Startup breadcrumb log: %ProgramData%\NovaClean\logs\ui-startup.log.</summary>
@@ -85,6 +112,7 @@ public partial class App : Application
         // must never vanish silently either: log it, show it, observe it.
         WriteCrashLog("Unobserved task exception", e.Exception);
         e.SetObserved();
+        if (SmokeMode) return; // logged above; no modal dialogs in smoke mode
         try
         {
             MessageBox.Show(
@@ -97,10 +125,12 @@ public partial class App : Application
         catch (Exception) { /* the log on disk is the fallback record */ }
     }
 
-    /// <summary>Log + visible dialog. Used on the fatal paths, before exit.</summary>
+    /// <summary>Log + visible dialog. Used on the fatal paths, before exit.
+    /// In smoke mode the log is the report — no dialog (see SmokeMode).</summary>
     private static void ReportFatal(string source, Exception ex)
     {
         WriteCrashLog(source, ex);
+        if (SmokeMode) return;
         try
         {
             MessageBox.Show(
