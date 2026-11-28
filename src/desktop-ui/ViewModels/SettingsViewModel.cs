@@ -27,6 +27,13 @@ public sealed class SettingsViewModel : ViewModelBase
         set { if (Set(ref _scheduledScanTime, value) && !_loading) _ = SaveTimeAsync(value); }
     }
 
+    private bool _bootScanEnabled;
+    public bool BootScanEnabled
+    {
+        get => _bootScanEnabled;
+        set { if (Set(ref _bootScanEnabled, value) && !_loading) _ = SaveBoolAsync("bootScanEnabled", value); }
+    }
+
     private bool _cloudReputation;
     public bool CloudReputation
     {
@@ -80,6 +87,7 @@ public sealed class SettingsViewModel : ViewModelBase
             ScheduledScanEnabled = s.ScheduledScanEnabled;
             ScheduledScanTime = s.ScheduledScanTime;
             CloudReputation = s.CloudReputation;
+            BootScanEnabled = s.BootScanEnabled;
             Exclusions.Clear();
             foreach (string e in s.Exclusions) Exclusions.Add(e);
         });
