@@ -162,6 +162,12 @@ public sealed class SettingsDto
     public string[] Exclusions { get; set; } = Array.Empty<string>();
     /// <summary>Phase 9: owner opt-in for the localhost Agent Access API. Default false.</summary>
     public bool AgentAccessEnabled { get; set; }
+    /// <summary>Run one quick scan automatically when the service starts (boot/quick-start scan). Default false.</summary>
+    public bool BootScanEnabled { get; set; }
+    /// <summary>Phase 9 tunnel milestone: owner opt-in for the Cloudflare tunnel supervisor. Default false.</summary>
+    public bool AgentTunnelEnabled { get; set; }
+    /// <summary>Public tunnel hostname (owner decision 2026-11-28). The DNS record is created at install time, never by the app.</summary>
+    public string AgentTunnelHostname { get; set; } = "win-agt.novamail.store";
 }
 
 public sealed class EventDto
@@ -213,8 +219,14 @@ public sealed class AgentStatusResult
     public string PendingPlanSummary { get; set; } = "";
     /// <summary>Owner consent recorded for PendingPlanId via the local UI only.</summary>
     public bool ConsentGranted { get; set; }
-    /// <summary>Tunnel is NOT part of the foundation build.</summary>
-    public string TunnelState { get; set; } = "not-configured";
+    /// <summary>disabled | not-configured | starting | running | failed | stopped — from the tunnel supervisor.</summary>
+    public string TunnelState { get; set; } = "disabled";
+    /// <summary>Configured public tunnel hostname (win-agt.novamail.store by decision of the owner).</summary>
+    public string TunnelHostname { get; set; } = "win-agt.novamail.store";
+    /// <summary>Human-readable tunnel detail (e.g. why it is not-configured).</summary>
+    public string TunnelDetail { get; set; } = "";
+    /// <summary>Currently valid paired agent sessions.</summary>
+    public int PairedSessions { get; set; }
 }
 
 public sealed class AuditEntryDto
