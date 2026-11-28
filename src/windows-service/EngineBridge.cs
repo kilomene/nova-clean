@@ -79,6 +79,46 @@ public sealed class EngineBridge
         return v;
     }
 
+    /// <summary>
+    /// Verifies a signed update manifest via the engine binary
+    /// (`verify-update <manifest> <key-file>` -> HMAC verification in Rust).
+    /// Returns (true, "valid") or (false, engine error detail). Never throws
+    /// for an invalid manifest — invalid is a result, not an exception.
+    /// </summary>
+    public (bool Valid, string Detail) VerifyUpdateManifest(string manifestPath, string keyPath)
+    {
+        if (!Available) return (false, "Engine binary not installed.");
+        var (exitCode, stdout) = RunCapturing("verify-update", manifestPath, keyPath, 30000);
+        string line = (stdout ?? "").Trim();
+        if (exitCode == 0 && line == "update_manifest=valid") return (true, "valid");
+        const string prefix = "update_manifest=invalid error=";
+        if (line.StartsWith(prefix, StringComparison.Ordinal)) return (false, line.Substring(prefix.Length));
+        return (false, "Unexpected engine output (exit " + exitCode + "): " + line);
+    }
+
+    private (int ExitCode, string Stdout) RunCapturing(string command, string arg1, string arg2, int timeoutMs)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = _enginePath!,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        psi.ArgumentList.Add(command);
+        psi.ArgumentList.Add(arg1);
+        psi.ArgumentList.Add(arg2);
+        using var p = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start the engine process.");
+        string stdout = p.StandardOutput.ReadToEnd();
+        if (!p.WaitForExit(timeoutMs))
+        {
+            try { p.Kill(true); } catch (Exception) { }
+            throw new TimeoutException("Engine call timed out.");
+        }
+        return (p.ExitCode, stdout);
+    }
+
     private string RunForOutput(string command, string? arg, int timeoutMs)
     {
         var psi = new ProcessStartInfo
