@@ -5,10 +5,11 @@ using System.Windows.Threading;
 namespace NovaClean.Desktop;
 
 /// <summary>
-/// Application entry. StartupUri opens the shell (Views/MainWindow.xaml).
+/// Application entry. OnStartup opens the shell (Views/MainWindow.xaml) —
+/// there is deliberately no StartupUri (see OnStartup for why).
 ///
 /// NO SILENT FAILURE (v0.1.1): global exception handlers are registered from
-/// a static constructor — before InitializeComponent, before StartupUri, so
+/// a static constructor — before InitializeComponent, before OnStartup, so
 /// even a failure while the very first window is being built is caught.
 /// Every unhandled exception is written, timestamped, to
 /// %ProgramData%\NovaClean\logs\ui-crash.log and surfaced in a visible error
@@ -39,27 +40,35 @@ public partial class App : Application
     public App()
     {
         InitializeComponent();
-        // Registered in the constructor, not OnStartup: StartupUri window
-        // construction happens around the Startup event, and a dispatcher
-        // exception raised while the first window is being built must land
-        // here (log + dialog), not in a bare process death.
+        // Registered in the constructor, not OnStartup: the first window is
+        // built inside OnStartup, and a dispatcher exception raised while it
+        // is being built must land here (log + dialog), not in a bare
+        // process death.
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         WriteStartupTrace("app constructed; dispatcher handler registered");
     }
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        base.OnStartup(e);
         if (Array.IndexOf(e.Args, "--smoke-test") >= 0)
         {
             SmokeMode = true;
-            StartupUri = null; // the smoke driver creates its own window
-            base.OnStartup(e);
             WriteStartupTrace("smoke mode: gated smoke test starting");
             _ = RunSmokeAsync(e.Args);
             return;
         }
-        base.OnStartup(e);
-        WriteStartupTrace("OnStartup completed (StartupUri window requested)");
+        // The shell is created here, not via StartupUri: the smoke branch
+        // originally tried `StartupUri = null` to suppress it, and the WPF
+        // setter throws ArgumentNullException for null — that one line is
+        // what killed or hung every v0.1.2 CI smoke attempt (the exception
+        // fired before the smoke driver ever started). App.xaml therefore
+        // declares no StartupUri, and this is the single window-creation
+        // path for both modes.
+        var window = new Views.MainWindow();
+        MainWindow = window;
+        window.Show();
+        WriteStartupTrace("OnStartup completed (main window shown)");
     }
 
     private async Task RunSmokeAsync(string[] args)
