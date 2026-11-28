@@ -4,6 +4,38 @@ All notable changes to NOVA Clean are documented here.
 
 ## [Unreleased]
 
+### Added — CI-green round 2 (2026-11-28)
+- **Disinfect-or-delete engine** (Rust, `disinfect.rs`): confirmed
+  infections are deep-disinfected on a working copy (payload excision,
+  archive rebuild), rescanned, restored only when exactly Clean —
+  otherwise secure-deleted (overwrite + rename + unlink). Every step
+  journaled with before/after SHA-256. Heuristic-only detections are
+  never auto-deleted (quarantine + owner rule stands). 7 tests.
+- **Agent Access pairing + tunnel supervision**: `POST /agent/pair`
+  exchanges the per-install token for a 24-hour session token; rotation
+  / kill switch / listener stop revoke all sessions. `TunnelSupervisor`
+  supervises an owner-installed cloudflared for
+  **win-agt.novamail.store** (off by default, never bundled, no
+  Cloudflare resources created by the app). Rust pairing state machine
+  + flow tests (2 tests).
+- **Attack simulations** (`tests/attack_sims.rs`, synthetic only):
+  persistence planting remediated to **traces remaining: 0**;
+  shadow-copy deletion, encrypt-burst and fileless-script sims all
+  detected. 4 tests.
+- **Boot quick-scan** setting (service runs one quick scan at start).
+- **Release workflow**: tag-triggered; engine gates + tests, staged
+  build, Inno Setup installer + SHA256SUMS, unsigned labelling, GitHub
+  release publish.
+- Installer: desktop app logon auto-launch (HKCU Run), tunnel data dir.
+
+### Fixed — CI-green round 2
+- Ambiguous `RelayCommand`/`AsyncRelayCommand` overloads (CS0121)
+  removed at the root; `NamedPipeServerStreamAcl.Create` replaces the
+  .NET Framework-only pipe constructor; rustfmt + clippy clean.
+- Benchmarks expanded: FP corpus 30 files (0 FP), detection corpus
+  10/10, severity tiers 4/4, per-file latency 0.086 ms — see
+  `tests/performance/BENCHMARK_RESULTS.md` for targets vs measured.
+
 ### Added — Phases 2–9 build (2026-11-28)
 - **Phase 2 — Scanner complete (Rust):** quick/full/custom scan modes with
   cancellation + progress; archive scanning (ZIP stored+deflate via a new
