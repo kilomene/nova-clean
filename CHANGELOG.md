@@ -126,6 +126,20 @@ engine EICAR, normal-launch aliveness) all remain.
   starts the smoke driver for `--smoke-test`. The collected crash log
   named the exact exception, file and line; that evidence pipeline is
   now a permanent part of the gate.
+- **Fifth CI attempt ran the full smoke choreography in ~10 seconds**
+  and passed everything except one layout assertion — which the new
+  gate exists to catch. Three real defects, all proven by the smoke
+  screenshots/result and fixed here: (1) the Dashboard protection
+  headline overflowed its card and clipped mid-word — a horizontal
+  StackPanel measures children at infinite width; the header is now a
+  bounded Grid and Title/Heading text wraps. (2) A mixed state: the
+  Dashboard batched health+scan+events into one all-or-nothing call
+  but proceeded on partial results, so a late failure painted the red
+  "service is not reachable" banner over live data — health alone now
+  defines connectivity, the rest is best-effort; Agent Access had the
+  same partial-apply shape and is fixed the same way. (3) The service
+  reported its version as a hardcoded "0.1.1" literal — it now reports
+  its own assembly version.
 
 ## [0.1.1] — 2026-11-28 — the build that actually starts
 
