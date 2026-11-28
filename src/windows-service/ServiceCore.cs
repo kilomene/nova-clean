@@ -82,6 +82,53 @@ public sealed class ServiceCore
         Log.Append("service", "NOVA Clean service stopped.");
     }
 
+    /// <summary>
+    /// REAL update check: verifies the signed manifest the owner (or a
+    /// future downloader) placed in <DataDir>\updates\manifest.txt with
+    /// the HMAC key in <DataDir>\updates\update-key.bin, via the Rust
+    /// engine. Nothing is downloaded or applied by a check; states are
+    /// honest: not-configured / engine-unavailable / verified / invalid.
+    /// </summary>
+    public UpdatesCheckResult CheckUpdates()
+    {
+        string dir = Path.Combine(DataDir, "updates");
+        string manifestPath = Path.Combine(dir, "manifest.txt");
+        string keyPath = Path.Combine(dir, "update-key.bin");
+        var result = new UpdatesCheckResult
+        {
+            CurrentDefinitionsVersion = Engine.DefinitionsVersion,
+            CurrentEngineVersion = Engine.Version
+        };
+        if (!File.Exists(manifestPath) || !File.Exists(keyPath))
+        {
+            result.State = "not-configured";
+            result.Message = "No update manifest is present. Place a signed manifest at " + manifestPath +
+                " and its key at " + keyPath + " to enable verification. Nothing was downloaded.";
+            return result;
+        }
+        if (!Engine.Available)
+        {
+            result.State = "engine-unavailable";
+            result.Message = "An update manifest is present but the engine binary is not installed, so it cannot be verified. It has NOT been trusted or applied.";
+            return result;
+        }
+        try
+        {
+            var (valid, detail) = Engine.VerifyUpdateManifest(manifestPath, keyPath);
+            result.State = valid ? "verified" : "invalid";
+            result.Message = valid
+                ? "Update manifest signature VERIFIED by the engine (HMAC). This check applies nothing; staged apply is a separate, owner-visible step."
+                : "Update manifest FAILED verification: " + detail + ". It has NOT been trusted or applied.";
+            Log.Append("update", "Update manifest check: " + result.State + " (" + detail + ").");
+        }
+        catch (Exception ex)
+        {
+            result.State = "check-failed";
+            result.Message = "Update verification could not run: " + ex.Message + ". Nothing was trusted or applied.";
+        }
+        return result;
+    }
+
     public void RequestStop() { _stopSignal.Set(); }
     public void WaitForStop() { _stopSignal.Wait(); }
 
