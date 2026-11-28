@@ -60,7 +60,7 @@
         </StackPanel>
 
         <TextBlock DockPanel.Dock="Bottom" Margin="20,12" Style="{StaticResource Nova.Text.Caption}"
-                   Text="v0.1.0 — unsigned development build"/>
+                   Text="v0.1.1 — unsigned development build"/>
       </DockPanel>
     </Border>
 
