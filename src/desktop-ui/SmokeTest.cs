@@ -408,6 +408,26 @@ public static class SmokeTest
                     }
                 }
             }
+            // Offline-banner consistency: while the view model reports
+            // Online, the red offline banner must NOT be visible. (Its
+            // IsOffline binding once stuck at the initial "Offline"
+            // evaluation and painted the banner over live data — visible
+            // in the first published v0.1.2 screenshots. The binding is
+            // fixed at the root in ViewModelBase; this asserts it, per
+            // screen, so the class can never pass silently again.)
+            if (vr.LayoutOk && view.DataContext is ViewModelBase vmBase && vmBase.ServiceState == "Online")
+            {
+                var red = window.FindResource("Nova.Red") as Brush;
+                foreach (var border in Descendants(view).OfType<Border>())
+                {
+                    if (border.IsVisible && red != null && ReferenceEquals(border.Background, red))
+                    {
+                        vr.LayoutOk = false;
+                        vr.LayoutError = "offline banner (Nova.Red border) is visible while the view model reports Online";
+                        break;
+                    }
+                }
+            }
         }
         catch (Exception ex)
         {
