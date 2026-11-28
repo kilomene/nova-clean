@@ -4,7 +4,10 @@
 //! bounds-checked deep PE parsing, explainable heuristics, script content
 //! rules, archive inspection (ZIP/TAR/GZIP with a pure-Rust DEFLATE decoder),
 //! filesystem scan orchestration with cache + cancellation, secure
-//! quarantine, sliding-window behaviour/ransomware monitoring, a Total-Clean
+//! quarantine, a disinfect-or-delete engine for confirmed infections
+//! (disinfect → rescan → restore only if Clean, else secure-delete;
+//! heuristic-only detections are never auto-deleted), sliding-window
+//! behaviour/ransomware monitoring, a Total-Clean
 //! remediation engine over a platform trait, signed-update verification with
 //! rollback protection, and the Agent Access approval-gate state machine.
 //!
@@ -14,6 +17,7 @@
 pub mod agent_proto;
 pub mod archive;
 pub mod behaviour;
+pub mod disinfect;
 pub mod hash;
 pub mod heuristics;
 pub mod inflate;
