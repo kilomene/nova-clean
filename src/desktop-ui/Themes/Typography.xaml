@@ -44,6 +44,7 @@
     <Setter Property="FontFamily" Value="{StaticResource Nova.FontFamily.Mono}"/>
     <Setter Property="FontSize" Value="12.5"/>
     <Setter Property="Foreground" Value="{StaticResource Nova.TextSecondary}"/>
+    <Setter Property="TextWrapping" Value="Wrap"/>
   </Style>
   <Style x:Key="Nova.Text.Brand" TargetType="TextBlock">
     <Setter Property="FontFamily" Value="{StaticResource Nova.FontFamily.Display}"/>
