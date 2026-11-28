@@ -1,0 +1,170 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- Core control styles. Focus is always visible: 2px emerald ring via FocusVisualStyle. -->
+  <Style x:Key="Nova.FocusVisual">
+    <Setter Property="Control.Template">
+      <Setter.Value>
+        <ControlTemplate>
+          <Border BorderBrush="{StaticResource Nova.Emerald}" BorderThickness="2"
+                  CornerRadius="{StaticResource Nova.Radius.Small}" Margin="-2"/>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style x:Key="Nova.Button.Base" TargetType="Button">
+    <Setter Property="FontFamily" Value="{StaticResource Nova.FontFamily}"/>
+    <Setter Property="FontSize" Value="13.5"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
+    <Setter Property="Padding" Value="{StaticResource Nova.Padding.Button}"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Nova.FocusVisual}"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                  BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="{StaticResource Nova.Radius.Small}" Padding="{TemplateBinding Padding}">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Opacity" Value="0.88"/></Trigger>
+            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Bd" Property="Opacity" Value="0.74"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Bd" Property="Opacity" Value="0.38"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style x:Key="Nova.Button.Primary" TargetType="Button" BasedOn="{StaticResource Nova.Button.Base}">
+    <Setter Property="Background" Value="{StaticResource Nova.Emerald}"/>
+    <Setter Property="Foreground" Value="#06130C"/>
+    <Setter Property="BorderThickness" Value="0"/>
+  </Style>
+  <Style x:Key="Nova.Button.Secondary" TargetType="Button" BasedOn="{StaticResource Nova.Button.Base}">
+    <Setter Property="Background" Value="{StaticResource Nova.SurfaceRaised}"/>
+    <Setter Property="Foreground" Value="{StaticResource Nova.TextPrimary}"/>
+    <Setter Property="BorderBrush" Value="{StaticResource Nova.BorderStrong}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+  </Style>
+  <Style x:Key="Nova.Button.Danger" TargetType="Button" BasedOn="{StaticResource Nova.Button.Base}">
+    <Setter Property="Background" Value="{StaticResource Nova.Red}"/>
+    <Setter Property="Foreground" Value="White"/>
+    <Setter Property="BorderThickness" Value="0"/>
+  </Style>
+  <Style x:Key="Nova.Button.Ghost" TargetType="Button" BasedOn="{StaticResource Nova.Button.Base}">
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Foreground" Value="{StaticResource Nova.TextSecondary}"/>
+    <Setter Property="BorderThickness" Value="0"/>
+  </Style>
+
+  <Style x:Key="Nova.Card" TargetType="Border">
+    <Setter Property="Background" Value="{StaticResource Nova.Surface}"/>
+    <Setter Property="BorderBrush" Value="{StaticResource Nova.Border}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="CornerRadius" Value="{StaticResource Nova.Radius.Medium}"/>
+    <Setter Property="Padding" Value="{StaticResource Nova.Padding.Card}"/>
+  </Style>
+  <Style x:Key="Nova.Card.Raised" TargetType="Border" BasedOn="{StaticResource Nova.Card}">
+    <Setter Property="Background" Value="{StaticResource Nova.SurfaceRaised}"/>
+    <Setter Property="CornerRadius" Value="{StaticResource Nova.Radius.Large}"/>
+  </Style>
+  <Style x:Key="Nova.Dialog" TargetType="Border" BasedOn="{StaticResource Nova.Card.Raised}">
+    <Setter Property="Effect">
+      <Setter.Value><DropShadowEffect Color="Black" Opacity="0.55" BlurRadius="24" ShadowDepth="0"/></Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style x:Key="Nova.TextBox" TargetType="TextBox">
+    <Setter Property="FontFamily" Value="{StaticResource Nova.FontFamily}"/>
+    <Setter Property="FontSize" Value="13.5"/>
+    <Setter Property="Foreground" Value="{StaticResource Nova.TextPrimary}"/>
+    <Setter Property="Background" Value="{StaticResource Nova.SurfaceMuted}"/>
+    <Setter Property="BorderBrush" Value="{StaticResource Nova.BorderStrong}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="Padding" Value="{StaticResource Nova.Padding.Input}"/>
+    <Setter Property="CaretBrush" Value="{StaticResource Nova.Emerald}"/>
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Nova.FocusVisual}"/>
+  </Style>
+
+  <Style x:Key="Nova.Toggle" TargetType="ToggleButton">
+    <Setter Property="Width" Value="44"/>
+    <Setter Property="Height" Value="24"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Nova.FocusVisual}"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ToggleButton">
+          <Grid>
+            <Border x:Name="Track" Background="{StaticResource Nova.SurfaceRaised}"
+                    BorderBrush="{StaticResource Nova.BorderStrong}" BorderThickness="1"
+                    CornerRadius="{StaticResource Nova.Radius.Pill}"/>
+            <Ellipse x:Name="Knob" Width="18" Height="18" Margin="3" HorizontalAlignment="Left"
+                     Fill="{StaticResource Nova.TextSecondary}"/>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="Track" Property="Background" Value="{StaticResource Nova.EmeraldDark}"/>
+              <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
+              <Setter TargetName="Knob" Property="Fill" Value="White"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style x:Key="Nova.ProgressBar" TargetType="ProgressBar">
+    <Setter Property="Height" Value="8"/>
+    <Setter Property="Foreground" Value="{StaticResource Nova.Emerald}"/>
+    <Setter Property="Background" Value="{StaticResource Nova.SurfaceRaised}"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ProgressBar">
+          <Grid>
+            <Border Background="{TemplateBinding Background}" CornerRadius="{StaticResource Nova.Radius.Pill}"/>
+            <Border x:Name="PART_Track" CornerRadius="{StaticResource Nova.Radius.Pill}"/>
+            <Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}"
+                    HorizontalAlignment="Left" CornerRadius="{StaticResource Nova.Radius.Pill}"/>
+          </Grid>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style x:Key="Nova.NavRailItem" TargetType="ListBoxItem">
+    <Setter Property="FontFamily" Value="{StaticResource Nova.FontFamily}"/>
+    <Setter Property="FontSize" Value="13.5"/>
+    <Setter Property="Foreground" Value="{StaticResource Nova.TextSecondary}"/>
+    <Setter Property="Padding" Value="14,10"/>
+    <Setter Property="Margin" Value="8,2"/>
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Nova.FocusVisual}"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ListBoxItem">
+          <Border x:Name="Bd" Background="Transparent" CornerRadius="{StaticResource Nova.Radius.Small}"
+                  Padding="{TemplateBinding Padding}">
+            <ContentPresenter VerticalAlignment="Center"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsSelected" Value="True">
+              <Setter TargetName="Bd" Property="Background" Value="{StaticResource Nova.SurfaceRaised}"/>
+              <Setter Property="Foreground" Value="{StaticResource Nova.TextPrimary}"/>
+            </Trigger>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Bd" Property="Background" Value="{StaticResource Nova.Surface}"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style x:Key="Nova.NavRail" TargetType="ListBox">
+    <Setter Property="Background" Value="{StaticResource Nova.SurfaceMuted}"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="ItemContainerStyle" Value="{StaticResource Nova.NavRailItem}"/>
+  </Style>
+</ResourceDictionary>
