@@ -1,0 +1,21 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+  <!-- 4px spacing system -->
+  <sys:Double x:Key="Nova.Space.XS">4</sys:Double>
+  <sys:Double x:Key="Nova.Space.S">8</sys:Double>
+  <sys:Double x:Key="Nova.Space.M">12</sys:Double>
+  <sys:Double x:Key="Nova.Space.L">16</sys:Double>
+  <sys:Double x:Key="Nova.Space.XL">24</sys:Double>
+  <sys:Double x:Key="Nova.Space.XXL">32</sys:Double>
+  <Thickness x:Key="Nova.Padding.Page">24</Thickness>
+  <Thickness x:Key="Nova.Padding.Card">16</Thickness>
+  <Thickness x:Key="Nova.Padding.CardCompact">12</Thickness>
+  <Thickness x:Key="Nova.Padding.Button">16,9</Thickness>
+  <Thickness x:Key="Nova.Padding.ButtonSmall">12,6</Thickness>
+  <Thickness x:Key="Nova.Padding.Input">10,8</Thickness>
+  <CornerRadius x:Key="Nova.Radius.Small">6</CornerRadius>
+  <CornerRadius x:Key="Nova.Radius.Medium">10</CornerRadius>
+  <CornerRadius x:Key="Nova.Radius.Large">14</CornerRadius>
+  <CornerRadius x:Key="Nova.Radius.Pill">999</CornerRadius>
+</ResourceDictionary>
