@@ -1,5 +1,101 @@
+using System.IO;
 using System.Windows;
+using System.Windows.Threading;
+
 namespace NovaClean.Desktop;
-/// <summary>Application entry. StartupUri opens the Phase 5 shell (Views/MainWindow.xaml);
-/// the UI-kit showcase remains in the project for design reference but is no longer the startup window.</summary>
-public partial class App : Application { }
+
+/// <summary>
+/// Application entry. StartupUri opens the shell (Views/MainWindow.xaml).
+///
+/// NO SILENT FAILURE (v0.1.1): global exception handlers are registered from
+/// a static constructor — before InitializeComponent, before StartupUri, so
+/// even a failure while the very first window is being built is caught.
+/// Every unhandled exception is written, timestamped, to
+/// %ProgramData%\NovaClean\logs\ui-crash.log and surfaced in a visible error
+/// dialog naming that log path before the app exits. The owner must never
+/// again face an app that "just doesn't open" with nothing to show for it.
+/// </summary>
+public partial class App : Application
+{
+    /// <summary>Crash log: %ProgramData%\NovaClean\logs\ui-crash.log (same data root the service uses).</summary>
+    public static string CrashLogPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+        "NovaClean", "logs", "ui-crash.log");
+
+    static App()
+    {
+        // Registered before ANY instance code runs — including XAML resource
+        // loading in InitializeComponent — so no startup failure is silent.
+        AppDomain.CurrentDomain.UnhandledException += OnAppDomainUnhandledException;
+        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+    }
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
+        base.OnStartup(e);
+    }
+
+    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        ReportFatal("UI thread", e.Exception);
+        e.Handled = true; // the dialog was shown; we shut down ourselves, deliberately
+        Shutdown(-1);
+    }
+
+    private static void OnAppDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)
+    {
+        var ex = e.ExceptionObject as Exception
+            ?? new Exception("Non-exception object thrown: " + e.ExceptionObject);
+        ReportFatal("AppDomain (terminating: " + e.IsTerminating + ")", ex);
+    }
+
+    private static void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
+    {
+        // A faulted background task must not kill the protection UI — but it
+        // must never vanish silently either: log it, show it, observe it.
+        WriteCrashLog("Unobserved task exception", e.Exception);
+        e.SetObserved();
+        try
+        {
+            MessageBox.Show(
+                "NOVA Clean hit an error in a background task. The app keeps running.\n\n" +
+                e.Exception.GetType().Name + ": " + e.Exception.Message + "\n\n" +
+                "Details were written to:\n" + CrashLogPath,
+                "NOVA Clean — background error",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        catch (Exception) { /* the log on disk is the fallback record */ }
+    }
+
+    /// <summary>Log + visible dialog. Used on the fatal paths, before exit.</summary>
+    private static void ReportFatal(string source, Exception ex)
+    {
+        WriteCrashLog(source, ex);
+        try
+        {
+            MessageBox.Show(
+                "NOVA Clean ran into an unexpected error and has to close.\n\n" +
+                ex.GetType().Name + ": " + ex.Message + "\n\n" +
+                "Details were written to:\n" + CrashLogPath + "\n\n" +
+                "If the problem repeats, please share that log file so it can be fixed.",
+                "NOVA Clean — error",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        catch (Exception) { /* dialog itself failed; the log on disk is the fallback record */ }
+    }
+
+    /// <summary>Appends one timestamped entry to the crash log. Never throws.</summary>
+    public static void WriteCrashLog(string source, Exception ex)
+    {
+        try
+        {
+            string? dir = Path.GetDirectoryName(CrashLogPath);
+            if (dir != null) Directory.CreateDirectory(dir);
+            File.AppendAllText(CrashLogPath,
+                "==== " + DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss zzz") +
+                " [" + source + "] ====\n" + ex + "\n\n");
+        }
+        catch (Exception) { /* last resort: a crash handler must never throw */ }
+    }
+}
