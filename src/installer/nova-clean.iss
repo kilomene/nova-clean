@@ -1,5 +1,5 @@
 ; NOVA Clean — Inno Setup installer script (Phase 7)
-; Version 0.1.0 · Publisher: Nova Inc
+; Version 0.1.1 · Publisher: Nova Inc
 ;
 ; UNSIGNED DEVELOPMENT BUILD NOTICE:
 ; This installer and the binaries it installs are UNSIGNED development builds.
@@ -7,9 +7,18 @@
 ; Never describe or distribute these builds as signed. Release signing is a
 ; separate step that requires a real code-signing certificate held by Nova Inc.
 ;
-; Installs: NovaClean.exe (desktop UI), NovaCleanService.exe (Windows service),
-; and the Rust engine binary when present in the build output (optional file —
-; the service honestly reports "engine unavailable" when it is absent).
+; Installs: the COMPLETE self-contained publish payload staged by the
+; release workflow under ..\..\build\payload\ — desktop UI + Windows service
+; + every .NET runtime file they need (no pre-installed runtime is assumed),
+; with the Rust engine binary under {app}\engine. The engine is part of the
+; staged payload; if it were absent the service would honestly report
+; "engine unavailable".
+;
+; v0.1.0 POST-MORTEM: the 0.1.0 installer shipped only the two apphost stub
+; .exe files + NovaClean.Ipc.dll — the actual program DLLs, runtimeconfig
+; and deps files were never staged, so the installed app could not start
+; at all. The release workflow now stages the full publish outputs and
+; FAILS THE BUILD if any required file is missing from the payload.
 ;
 ; AUTO-START (owner requirement): the service is registered with start= auto
 ; (Automatic — NOT delayed-auto) plus SCM failure-recovery actions (restart
@@ -31,7 +40,7 @@
 ; KEPT by default; removal is offered as an explicit owner choice (see [Code]).
 
 #define MyAppName "NOVA Clean"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "0.1.1"
 #define MyAppPublisher "Nova Inc"
 #define MyAppExeName "NovaClean.exe"
 #define MyServiceExeName "NovaCleanService.exe"
@@ -62,14 +71,13 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"
 
 [Files]
-; Build outputs are expected under ..\..\build\release\ (see scripts/build.ps1).
-Source: "..\..\build\release\NovaClean.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\build\release\NovaCleanService.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\build\release\NovaClean.Ipc.dll"; DestDir: "{app}"; Flags: ignoreversion
-; Rust engine binary: OPTIONAL — skipifsourcedoesntexist keeps the installer
-; valid for UI/service-only builds; the service reports the engine honestly
-; as unavailable when this file is absent.
-Source: "..\..\build\release\nova-clean-engine.exe"; DestDir: "{app}\engine"; Flags: ignoreversion skipifsourcedoesntexist
+; The COMPLETE self-contained payload staged by the release workflow under
+; ..\..\build\payload\: desktop + service publish outputs merged into one
+; folder (app files land in {app}, the engine in {app}\engine via the
+; payload's own subfolder). Recursive on purpose — every runtime DLL,
+; runtimeconfig.json and deps.json the apps need is installed. The release
+; workflow asserts the payload is complete before ISCC ever runs.
+Source: "..\..\build\payload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "README-INSTALL.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Registry]
@@ -111,6 +119,7 @@ Type: filesandordirs; Name: "{commonappdata}\NovaClean\events.jsonl"
 Type: filesandordirs; Name: "{commonappdata}\NovaClean\agent-audit.jsonl"
 Type: filesandordirs; Name: "{commonappdata}\NovaClean\agent-token.txt"
 Type: filesandordirs; Name: "{commonappdata}\NovaClean\quarantine-index.json"
+Type: filesandordirs; Name: "{commonappdata}\NovaClean\logs"
 
 [Code]
 { Uninstall prompt component: quarantine is KEPT by default. The owner may
