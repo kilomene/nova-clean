@@ -44,11 +44,34 @@ claims below were incomplete in a way that mattered:
   alive after 15 s with no `ui-crash.log`. Any failure fails the
   workflow and **no release is published**. Compile-green alone no
   longer ships anything.
-- **Status of the fix:** verified in CI (payload contents asserted,
-  installer built from the full payload, runtime smoke test green —
-  run link in the v0.1.1 release verification below). Runtime on the
-  owner's own Windows PC is **to be re-proven by the owner's reinstall
-  of 0.1.1** — that proof is deliberately NOT claimed here in advance.
+- **The smoke gate caught a SECOND packaging bug before publish:**
+  the first three v0.1.1 release attempts (runs 46188638820,
+  46189196152) passed install + service + engine smoke but the desktop
+  app died instantly — `.NET Runtime` event 1026:
+  `FileNotFoundException: WindowsBase, Version=8.0.0.0`. Nothing was
+  published (the gate held). A bisection probe (run 46189721244)
+  proved the desktop publish output launches fine alone, but the
+  staged payload did not: the staging step merged both publish outputs
+  into one flat folder with `Copy-Item -Force`, and the service's
+  publish output carries a 16,208-byte stub `WindowsBase.dll` (the
+  net8.0-windows framework-reference facade), which silently overwrote
+  the desktop's real 2,254,632-byte implementation (same stub issue in
+  `Microsoft.VisualBasic.dll` and `System.Drawing.dll`). **Fix:**
+  publish outputs are never merged — the desktop owns `{app}`, the
+  service ships its own pristine output under `{app}\service`, the
+  engine under `{app}\service\engine`.
+- **Status of the fix: VERIFIED AND PUBLISHED.** Release run
+  46190603616 (head 05abcd2) — all five smoke steps green: silent
+  install; installed tree 659 files (payload 656 files /
+  243,067,486 bytes; installed `WindowsBase.dll` = 2,254,632 bytes,
+  the real implementation); service Automatic and Running with a sane
+  startup log; installed engine returned `malicious` on the EICAR
+  fixture; desktop app still alive after 15 s with no `ui-crash.log`.
+  Release: https://github.com/kilomene/nova-clean/releases/tag/v0.1.1
+  — `NovaClean-Setup-0.1.1.exe`, **75,563,415 bytes**, with
+  SHA256SUMS.txt and UNSIGNED.txt. Runtime on the owner's own Windows
+  PC is **to be re-proven by the owner's reinstall of 0.1.1** — that
+  proof is deliberately NOT claimed here in advance.
 
 ## What is functional
 
