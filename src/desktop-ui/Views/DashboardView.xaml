@@ -2,7 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              Background="{StaticResource Nova.Background}">
-  <ScrollViewer VerticalScrollBarVisibility="Auto">
+  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <StackPanel Margin="{StaticResource Nova.Padding.Page}">
       <TextBlock Text="Dashboard" Style="{StaticResource Nova.Text.Display}"/>
       <Border Style="{StaticResource Nova.Card}" Margin="0,12,0,0" Background="{StaticResource Nova.Red}"
@@ -17,7 +17,7 @@
       <Border Style="{StaticResource Nova.Card.Raised}" Margin="0,16,0,0">
         <StackPanel>
           <StackPanel Orientation="Horizontal">
-            <Border Style="{StaticResource Nova.GlassTile}"><Grid><Ellipse Fill="{StaticResource Nova.GlassHighlight}" Width="18" Height="9" VerticalAlignment="Top" Margin="0,3,0,0"/><Path Style="{StaticResource Nova.IconGlyph}" Data="{StaticResource Icon.Shield}"/></Grid></Border>
+            <Image Style="{StaticResource Nova.Icon.Card}" Source="pack://application:,,,/Assets/icons/icon-shield.png"/>
             <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
               <TextBlock Text="{Binding ProtectionHeadline}" Style="{StaticResource Nova.Text.Title}"/>
               <TextBlock Text="{Binding MonitorState}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,4,0,0"/>
@@ -33,20 +33,71 @@
         </StackPanel>
       </Border>
 
-      <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
-        <Border Style="{StaticResource Nova.Card}" Width="300" Margin="0,0,12,0">
+      <!-- Stat tiles: a star-column grid, so the four tiles share the width
+           and shrink gracefully instead of overflowing at small sizes. -->
+      <Grid Margin="0,16,0,0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/><ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="*"/><ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+        <Border Grid.Column="0" Style="{StaticResource Nova.Card}" Margin="0,0,10,0">
           <StackPanel>
-            <TextBlock Text="Quarantine" Style="{StaticResource Nova.Text.Heading}"/>
-            <TextBlock Text="{Binding QuarantineSummary}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,6,0,0"/>
+            <StackPanel Orientation="Horizontal">
+              <Image Style="{StaticResource Nova.Icon.Header}" Source="pack://application:,,,/Assets/icons/icon-quarantine.png"/>
+              <TextBlock Text="Quarantine" Style="{StaticResource Nova.Text.Heading}" Margin="10,0,0,0" VerticalAlignment="Center"/>
+            </StackPanel>
+            <TextBlock Text="{Binding QuarantineSummary}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,8,0,0"/>
           </StackPanel>
         </Border>
-        <Border Style="{StaticResource Nova.Card}" Width="300">
+        <Border Grid.Column="1" Style="{StaticResource Nova.Card}" Margin="0,0,10,0">
           <StackPanel>
-            <TextBlock Text="Definitions" Style="{StaticResource Nova.Text.Heading}"/>
-            <TextBlock Text="{Binding DefinitionsVersion}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,6,0,0"/>
+            <StackPanel Orientation="Horizontal">
+              <Image Style="{StaticResource Nova.Icon.Header}" Source="pack://application:,,,/Assets/icons/icon-update.png"/>
+              <TextBlock Text="Definitions" Style="{StaticResource Nova.Text.Heading}" Margin="10,0,0,0" VerticalAlignment="Center"/>
+            </StackPanel>
+            <TextBlock Text="{Binding DefinitionsVersion}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,8,0,0"/>
           </StackPanel>
         </Border>
-      </StackPanel>
+        <Border Grid.Column="2" Style="{StaticResource Nova.Card}" Margin="0,0,10,0">
+          <StackPanel>
+            <StackPanel Orientation="Horizontal">
+              <Image Style="{StaticResource Nova.Icon.Header}" Source="pack://application:,,,/Assets/icons/icon-scan.png"/>
+              <TextBlock Text="Engine" Style="{StaticResource Nova.Text.Heading}" Margin="10,0,0,0" VerticalAlignment="Center"/>
+            </StackPanel>
+            <TextBlock Text="{Binding EngineVersionSummary}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,8,0,0"/>
+          </StackPanel>
+        </Border>
+        <Border Grid.Column="3" Style="{StaticResource Nova.Card}">
+          <StackPanel>
+            <StackPanel Orientation="Horizontal">
+              <Image Style="{StaticResource Nova.Icon.Header}" Source="pack://application:,,,/Assets/icons/icon-agent.png"/>
+              <TextBlock Text="Service" Style="{StaticResource Nova.Text.Heading}" Margin="10,0,0,0" VerticalAlignment="Center"/>
+            </StackPanel>
+            <TextBlock Text="{Binding ServiceSummary}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,8,0,0"/>
+          </StackPanel>
+        </Border>
+      </Grid>
+
+      <Border Style="{StaticResource Nova.Card}" Margin="0,16,0,0">
+        <StackPanel>
+          <TextBlock Text="Recent activity" Style="{StaticResource Nova.Text.Heading}"/>
+          <TextBlock Text="{Binding RecentEventsEmpty}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,8,0,0"/>
+          <ItemsControl ItemsSource="{Binding RecentEvents}" Margin="0,6,0,0">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Grid Margin="0,0,0,6">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="150"/><ColumnDefinition Width="86"/><ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Text="{Binding AtUtc, StringFormat={}{0:yyyy-MM-dd HH:mm:ss}}" Style="{StaticResource Nova.Text.Mono}"/>
+                  <TextBlock Grid.Column="1" Text="{Binding Type}" Style="{StaticResource Nova.Text.Mono}"/>
+                  <TextBlock Grid.Column="2" Text="{Binding Message}" Style="{StaticResource Nova.Text.Body}"/>
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
       <TextBlock Text="{Binding StatusMessage}" Style="{StaticResource Nova.Text.Caption}" Margin="0,16,0,0"/>
     </StackPanel>
   </ScrollViewer>
