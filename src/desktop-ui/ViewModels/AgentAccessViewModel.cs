@@ -101,7 +101,7 @@ public sealed class AgentAccessViewModel : ViewModelBase
     {
         _loading = true;
         AgentStatusResult? status = null;
-        await TryServiceAsync(async delegate
+        bool ok = await TryServiceAsync(async delegate
         {
             var settings = await Client.GetSettingsAsync();
             _tunnelEnabledSetting = settings.AgentTunnelEnabled;
@@ -110,7 +110,11 @@ public sealed class AgentAccessViewModel : ViewModelBase
             AuditEntries.Clear();
             foreach (var e in audit.Entries) AuditEntries.Add(e);
         });
-        if (status != null) ApplyStatus(status);
+        // Apply only on a fully successful batch: applying live data after
+        // a partial failure would show it under the offline banner (the
+        // mixed-state fault the v0.1.2 smoke screenshot caught on the
+        // Dashboard).
+        if (ok && status != null) ApplyStatus(status);
         _loading = false;
     }
 
