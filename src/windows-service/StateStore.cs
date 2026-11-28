@@ -80,7 +80,10 @@ public sealed class StateStore
         ScheduledScanTime = s.ScheduledScanTime,
         CloudReputation = s.CloudReputation,
         Exclusions = (string[])(s.Exclusions ?? Array.Empty<string>()).Clone(),
-        AgentAccessEnabled = s.AgentAccessEnabled
+        AgentAccessEnabled = s.AgentAccessEnabled,
+        BootScanEnabled = s.BootScanEnabled,
+        AgentTunnelEnabled = s.AgentTunnelEnabled,
+        AgentTunnelHostname = s.AgentTunnelHostname
     };
 }
 
@@ -94,7 +97,10 @@ public sealed class ServiceState
         ScheduledScanTime = "02:00",
         CloudReputation = false,
         Exclusions = Array.Empty<string>(),
-        AgentAccessEnabled = false // Phase 9: OFF until the owner enables it in Settings.
+        AgentAccessEnabled = false, // Phase 9: OFF until the owner enables it in Settings.
+        BootScanEnabled = false, // Boot quick-scan: OFF until the owner enables it in Settings.
+        AgentTunnelEnabled = false, // Tunnel: OFF until the owner enables it on the Agent Access screen.
+        AgentTunnelHostname = "win-agt.novamail.store"
     };
     public DateTimeOffset? LastScheduledScanDate { get; set; }
     public bool AgentKillSwitchEngaged { get; set; }
