@@ -9,6 +9,9 @@ public sealed class ScanCenterViewModel : ViewModelBase
     private string _scanState = "Unknown";
     public string ScanState { get => _scanState; private set => Set(ref _scanState, value); }
 
+    private string _lastScanDetail = "";
+    public string LastScanDetail { get => _lastScanDetail; private set => Set(ref _lastScanDetail, value); }
+
     public AsyncRelayCommand QuickScanCommand { get; }
     public AsyncRelayCommand FullScanCommand { get; }
     public AsyncRelayCommand CustomScanCommand { get; }
@@ -42,9 +45,14 @@ public sealed class ScanCenterViewModel : ViewModelBase
         {
             var s = await Client.ScanStatusAsync();
             ScanState = "Scan state: " + s.State + (s.Mode.Length > 0 ? " (" + s.Mode + ")" : "");
+            LastScanDetail = s.State == "idle"
+                ? "No scan has run since the service started. Start one above — results appear in Scan Running and Threats."
+                : s.Message + " Files scanned: " + s.FilesScanned +
+                  (s.FilesTotal > 0 ? " of " + s.FilesTotal : "") +
+                  ". Detections: " + s.Detections.Length + ".";
         });
-        if (IsOffline) ScanState = "Scan state unavailable — service offline.";
-        if (IsPreview) ScanState = "Scan state: idle (SAMPLE)";
+        if (IsOffline) { ScanState = "Scan state unavailable — service offline."; LastScanDetail = ""; }
+        if (IsPreview) { ScanState = "Scan state: idle (SAMPLE)"; LastScanDetail = "Last scan: completed (quick) — 12,480 file(s), 1 detection(s). (SAMPLE)"; }
     }
 
     private async Task StartAsync(string mode)
