@@ -2,6 +2,89 @@
 
 All notable changes to NOVA Clean are documented here.
 
+## [0.1.2] — 2026-11-28 — the build that actually works, designed properly
+
+Three faults found by the owner on his own PC (Dell, 1366×768) after
+installing 0.1.1, plus a design-fidelity round he ordered from the same
+inspection. The v0.1.1 app *opened* — and then did nothing.
+
+### Fixed — CRITICAL: desktop denied access to the service pipe
+- **Root cause:** the IPC pipe ACL granted access only to "the current
+  user" — which inside the service is the **service account**
+  (LocalSystem), not the human at the keyboard. The desktop runs as the
+  logged-on user and got **"Access to the path is denied"** on every
+  screen; the whole app sat in its honest offline state. The v0.1.1
+  smoke gate never noticed because it only checked the process stayed
+  alive — it never connected the UI to the service.
+- **Fix:** the pipe ACL now grants `FullControl` to SYSTEM and
+  Administrators and `ReadWrite` to **Authenticated Users** (never
+  Everyone, never anonymous). An authenticated local session is required
+  to open the pipe at all; the fixed command set + total validation
+  remains the boundary for what any connected client can do.
+  `docs/IPC_PROTOCOL.md` updated to match.
+
+### Fixed — CRASH: Scan Running screen killed the app
+- **Root cause:** `ProgressBar.Value` binds TwoWay by default and was
+  bound to the get-only `ScanRunningViewModel.ProgressPercent` →
+  `InvalidOperationException` the moment the screen loaded.
+- **Fix:** the binding is explicitly `Mode=OneWay`. **Whole-tree binding
+  sweep:** every XAML binding in every view was audited against its
+  view-model property. The only other TwoWay-by-default targets —
+  `ToggleButton.IsChecked` (×8) and `TextBox.Text` (×2) — all bind to
+  properties with public setters **by design** (they write settings back
+  to the service). Every remaining binding targets a OneWay-by-default
+  property. Exactly **1 fault found, 1 fixed**; the class is now also
+  covered by the gate (below), which loads every screen for real.
+
+### Fixed — layout overflow at 1366×768 (and 150% scaling)
+- Window minimums (960×620) exceeded a 1366×768 screen at 150% scaling,
+  dashboard cards were two fixed 300px boxes in a horizontal stack, the
+  scan tiles could not wrap, and two screens had no scroll region.
+- **Fix:** window minimums are now 760×500; PerMonitorV2 DPI awareness
+  is declared in the manifest; dashboard stat cards are a star-column
+  grid; scan tiles wrap; Scan Running and Updates gained scroll
+  regions; the Settings exclusion box stretches; audit rows and mono
+  path text wrap instead of clipping.
+
+### Design — FAULT 4: the approved glass design, in the app for real
+- **Real glass icons:** the primary iconography is now a rendered
+  iOS-style glassmorphic PNG set (puffy glass tiles, emerald/gold
+  glyphs, real highlights) in `src/desktop-ui/Assets/icons` — sidebar,
+  card headers, scan tiles. The flat vector glyph paths are retired
+  from primary use.
+- **Sidebar alignment:** one rigid grid for all nine items (44px
+  `Nova.NavButton`, 38px icon column, shared baseline), painted
+  selected state, the real Nova badge as the brand mark.
+- **Depth:** layered gradient cards with soft shadows, gradient
+  primary/danger buttons and progress bar, gradient sidebar and page —
+  flat fills removed from the main surfaces.
+- **Richer screens, real data only:** Dashboard gains a four-tile stat
+  row (Quarantine / Definitions / Engine / Service) and a Recent
+  activity panel fed by `events.list`; Scan Center gains a Last scan
+  panel; Scan Running gains Progress / Detections / Session stat
+  tiles; Protection gains monitor/guard mode + dropped-event stats;
+  Updates gains the service version/state row.
+
+### Added — the expanded smoke gate (release standard from 0.1.2)
+The release publishes only if, on the Windows runner, the installed
+app's hidden `--smoke-test` mode proves ALL of: IPC liveness through
+the UI's own client; all **9 screens loaded** against the live service
+with **zero exceptions**; **layout assertions at 1366×768** (no
+horizontal overflow anywhere, no vertical overflow outside scroll
+regions) and **sidebar invariants** (9 icons, one size, one left edge,
+even rhythm); a **real end-to-end scan** (clean + EICAR fixture,
+completed, EICAR detected); a **real quarantine** (an EICAR dropped
+into a monitor-watched folder is quarantined by the monitor itself);
+and a **full-window screenshot of every screen** (PrintWindow,
+pixel-variance-verified non-blank) uploaded as the
+`nova-clean-0.1.2-screenshots` workflow artifact for the owner's
+design review. The 0.1.1 steps (install, tree, service Running,
+engine EICAR, normal-launch aliveness) all remain.
+
+### Notes
+- Runtime on the owner's own PC is **to be re-proven by his reinstall
+  of 0.1.2** — deliberately not claimed here in advance.
+
 ## [0.1.1] — 2026-11-28 — the build that actually starts
 
 ### Fixed — CRITICAL: v0.1.0 could not start after installation
