@@ -17,6 +17,12 @@ public sealed class ScanRunningViewModel : ViewModelBase
     private string _detectionSummary = "";
     public string DetectionSummary { get => _detectionSummary; private set => Set(ref _detectionSummary, value); }
 
+    private string _filesSummary = "";
+    public string FilesSummary { get => _filesSummary; private set => Set(ref _filesSummary, value); }
+
+    private string _stateSummary = "";
+    public string StateSummary { get => _stateSummary; private set => Set(ref _stateSummary, value); }
+
     public bool IsRunning => State == "running";
 
     public AsyncRelayCommand CancelCommand { get; }
@@ -46,6 +52,9 @@ public sealed class ScanRunningViewModel : ViewModelBase
                 ? "Scanning (" + s.Mode + "): " + s.FilesScanned + " / " + (s.FilesTotal > 0 ? s.FilesTotal.ToString() : "…") + " file(s)"
                 : "Scan " + s.State + ". " + s.Message;
             DetectionSummary = s.Detections.Length + " detection(s) so far. See the Threats screen for detail.";
+            FilesSummary = s.FilesScanned + (s.FilesTotal > 0 ? " / " + s.FilesTotal : "") + " file(s) scanned";
+            StateSummary = "State: " + s.State + (s.Mode.Length > 0 ? " · Mode: " + s.Mode : "") +
+                (s.StartedAtUtc.HasValue ? " · Started: " + s.StartedAtUtc.Value.ToLocalTime().ToString("HH:mm:ss") : "");
         });
         if (IsPreview)
         {
@@ -54,6 +63,8 @@ public sealed class ScanRunningViewModel : ViewModelBase
             ProgressText = "Scanning (quick): 5,242 / 12,480 file(s) (SAMPLE)";
             CurrentPath = "C:\\Users\\Sample\\Downloads\\file.dat (SAMPLE)";
             DetectionSummary = "1 detection(s) so far. (SAMPLE)";
+            FilesSummary = "5,242 / 12,480 file(s) scanned (SAMPLE)";
+            StateSummary = "State: running · Mode: quick (SAMPLE)";
         }
     }
 }
