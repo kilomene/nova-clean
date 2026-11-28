@@ -1,0 +1,54 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <FontFamily x:Key="Nova.FontFamily">Segoe UI Variable Text, Segoe UI</FontFamily>
+  <FontFamily x:Key="Nova.FontFamily.Display">Segoe UI Variable Display, Segoe UI</FontFamily>
+  <FontFamily x:Key="Nova.FontFamily.Mono">Consolas, Cascadia Mono</FontFamily>
+
+  <Style x:Key="Nova.Text.Display" TargetType="TextBlock">
+    <Setter Property="FontFamily" Value="{StaticResource Nova.FontFamily.Display}"/>
+    <Setter Property="FontSize" Value="28"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
+    <Setter Property="Foreground" Value="{StaticResource Nova.TextPrimary}"/>
+  </Style>
+  <Style x:Key="Nova.Text.Title" TargetType="TextBlock">
+    <Setter Property="FontFamily" Value="{StaticResource Nova.FontFamily.Display}"/>
+    <Setter Property="FontSize" Value="20"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
+    <Setter Property="Foreground" Value="{StaticResource Nova.TextPrimary}"/>
+  </Style>
+  <Style x:Key="Nova.Text.Heading" TargetType="TextBlock">
+    <Setter Property="FontFamily" Value="{StaticResource Nova.FontFamily}"/>
+    <Setter Property="FontSize" Value="16"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
+    <Setter Property="Foreground" Value="{StaticResource Nova.TextPrimary}"/>
+  </Style>
+  <Style x:Key="Nova.Text.Body" TargetType="TextBlock">
+    <Setter Property="FontFamily" Value="{StaticResource Nova.FontFamily}"/>
+    <Setter Property="FontSize" Value="13.5"/>
+    <Setter Property="Foreground" Value="{StaticResource Nova.TextPrimary}"/>
+    <Setter Property="TextWrapping" Value="Wrap"/>
+  </Style>
+  <Style x:Key="Nova.Text.BodySecondary" TargetType="TextBlock" BasedOn="{StaticResource Nova.Text.Body}">
+    <Setter Property="Foreground" Value="{StaticResource Nova.TextSecondary}"/>
+  </Style>
+  <Style x:Key="Nova.Text.BodySmall" TargetType="TextBlock" BasedOn="{StaticResource Nova.Text.Body}">
+    <Setter Property="FontSize" Value="12.5"/>
+  </Style>
+  <Style x:Key="Nova.Text.Caption" TargetType="TextBlock">
+    <Setter Property="FontFamily" Value="{StaticResource Nova.FontFamily}"/>
+    <Setter Property="FontSize" Value="11.5"/>
+    <Setter Property="Foreground" Value="{StaticResource Nova.TextMuted}"/>
+    <Setter Property="TextWrapping" Value="Wrap"/>
+  </Style>
+  <Style x:Key="Nova.Text.Mono" TargetType="TextBlock">
+    <Setter Property="FontFamily" Value="{StaticResource Nova.FontFamily.Mono}"/>
+    <Setter Property="FontSize" Value="12.5"/>
+    <Setter Property="Foreground" Value="{StaticResource Nova.TextSecondary}"/>
+  </Style>
+  <Style x:Key="Nova.Text.Brand" TargetType="TextBlock">
+    <Setter Property="FontFamily" Value="{StaticResource Nova.FontFamily.Display}"/>
+    <Setter Property="FontSize" Value="18"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
+    <Setter Property="Foreground" Value="{StaticResource Nova.Gold}"/>
+  </Style>
+</ResourceDictionary>
