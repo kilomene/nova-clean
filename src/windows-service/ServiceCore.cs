@@ -45,9 +45,57 @@ public sealed class ServiceCore
         Tunnel = new TunnelSupervisor(dataDir, AgentAudit);
     }
 
+    /// <summary>
+    /// Plain-text startup trace in the state directory
+    /// (%ProgramData%\NovaClean\logs\service-startup.log). Deliberately
+    /// independent of the JSONL event log: a service that fails during
+    /// startup must still leave a diagnosable record of how far it got,
+    /// which engine path it resolved, and why it died. Never throws.
+    /// (The Windows Event Log is not used: it is not available to this
+    /// zero-package project — System.Diagnostics.EventLog ships as a NuGet
+    /// package for plain console hosts — so this file is the record.)
+    /// </summary>
+    public void TraceStartup(string message)
+    {
+        try
+        {
+            string logDir = Path.Combine(DataDir, "logs");
+            Directory.CreateDirectory(logDir);
+            File.AppendAllText(Path.Combine(logDir, "service-startup.log"),
+                DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss zzz") + " " + message + "\n");
+        }
+        catch (Exception) { /* tracing must never take the service down */ }
+    }
+
+    /// <summary>Records a startup failure in both service logs. Never throws.</summary>
+    public void LogStartupFailure(Exception ex)
+    {
+        TraceStartup("STARTUP FAILED: " + ex);
+        try { Log.Append("service", "NOVA Clean service startup FAILED: " + ex.Message); }
+        catch (Exception) { }
+    }
+
     public void Start()
     {
-        Log.Append("service", "NOVA Clean service starting. Engine: " + Engine.State + ".");
+        TraceStartup("Service starting. Data dir: " + DataDir +
+            ". Engine state: " + Engine.State +
+            ". Engine path: " + (Engine.ResolvedPath ?? "(not found - engine unavailable)"));
+        try
+        {
+            StartCore();
+            TraceStartup("Service startup succeeded. IPC pipe: " + Protocol.PipeName + ".");
+        }
+        catch (Exception ex)
+        {
+            LogStartupFailure(ex);
+            throw;
+        }
+    }
+
+    private void StartCore()
+    {
+        Log.Append("service", "NOVA Clean service starting. Engine: " + Engine.State +
+            ". Engine path: " + (Engine.ResolvedPath ?? "(not found)") + ".");
         ApplySettingsSideEffects();
         Scans.StartScheduler();
         // Boot/quick-start scan (owner option, default off): one quick scan
@@ -186,7 +234,7 @@ public sealed class ServiceCore
         return new HealthResult
         {
             ServiceState = monitorIntended && !Monitor.Running ? "degraded" : "running",
-            ServiceVersion = "0.1.0",
+            ServiceVersion = "0.1.1",
             ProtocolVersion = Protocol.Version,
             EngineAvailable = Engine.Available,
             EngineState = Engine.State,
