@@ -53,8 +53,20 @@ pub fn scan_bytes(bytes: &[u8], file_name: &str) -> ScanResult {
 }
 
 /// Full layered scan against an explicit signature database.
-pub fn scan_bytes_with_db(bytes: &[u8], file_name: &str, db: &SignatureDb, today_unix_day: u64) -> ScanResult {
-    scan_inner(bytes, file_name, db, today_unix_day, 0, &ArchiveLimits::default())
+pub fn scan_bytes_with_db(
+    bytes: &[u8],
+    file_name: &str,
+    db: &SignatureDb,
+    today_unix_day: u64,
+) -> ScanResult {
+    scan_inner(
+        bytes,
+        file_name,
+        db,
+        today_unix_day,
+        0,
+        &ArchiveLimits::default(),
+    )
 }
 
 fn scan_inner(
@@ -84,16 +96,18 @@ fn scan_inner(
         is_pe,
         archive: None,
     });
-    let pattern_match = db.match_pattern(bytes, today_unix_day).map(|rule| ScanResult {
-        sha256: digest.clone(),
-        verdict: Verdict::ConfirmedMalware,
-        threat_name: Some(rule.threat_name.clone()),
-        detection_method: Some(format!("byte-pattern:{}", rule.id)),
-        severity: Some(rule.severity.clone()),
-        heuristic: heuristic.clone(),
-        is_pe,
-        archive: None,
-    });
+    let pattern_match = db
+        .match_pattern(bytes, today_unix_day)
+        .map(|rule| ScanResult {
+            sha256: digest.clone(),
+            verdict: Verdict::ConfirmedMalware,
+            threat_name: Some(rule.threat_name.clone()),
+            detection_method: Some(format!("byte-pattern:{}", rule.id)),
+            severity: Some(rule.severity.clone()),
+            heuristic: heuristic.clone(),
+            is_pe,
+            archive: None,
+        });
 
     // Archive layer: extract under limits and scan contents recursively.
     let mut archive_summary: Option<ArchiveScanSummary> = None;
@@ -157,7 +171,11 @@ fn scan_inner(
         sha256: digest,
         verdict,
         threat_name: None,
-        detection_method: if heuristic.score > 0 { Some("heuristic".into()) } else { None },
+        detection_method: if heuristic.score > 0 {
+            Some("heuristic".into())
+        } else {
+            None
+        },
         severity: None,
         heuristic,
         is_pe,
