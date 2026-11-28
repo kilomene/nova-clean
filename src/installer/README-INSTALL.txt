@@ -10,9 +10,10 @@ has published a signed release with a verifiable certificate.
 What gets installed
 -------------------
 - The desktop app (NovaClean.exe + NovaClean.dll and its runtime files)
-- The "NOVA Clean Service" (NovaCleanService.exe + its runtime files)
+- service\               — the "NOVA Clean Service" (NovaCleanService.exe
+                           + its runtime files, in its own folder)
+- service\engine\        — the Rust detection engine binary
 - NovaClean.Ipc.dll      — the shared IPC contract library
-- engine\                — the Rust detection engine binary
 The app and service are SELF-CONTAINED: the .NET 8 runtime they need is
 installed alongside them in this folder. No separate runtime download is
 required. (0.1.0 shipped without the apps' own DLLs and could not start;
