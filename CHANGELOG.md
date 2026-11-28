@@ -103,6 +103,16 @@ engine EICAR, normal-launch aliveness) all remain.
   preliminary result file before doing anything risky, and the
   workflow uploads the ProgramData logs (crash log + startup trace)
   as artifacts so a failure is diagnosable instead of silent.
+- **Third CI attempt also failed at the gate and published nothing:**
+  the smoke run now survived but did not finish inside the step's
+  600-second budget (its internal worst case — long scan poll,
+  quarantine poll, nine software-rendered screenshots — sat too close
+  to the budget). The fixture is slimmer (60 bulk files), the smoke
+  polls are capped tighter, the step budget is 900s, the smoke driver
+  writes timestamped progress breadcrumbs, and the ProgramData logs
+  are copied into the evidence artifact by a dedicated step (an
+  absolute path in the artifact definition itself broke the upload —
+  upload-artifact cannot mix workspace and outside paths).
 
 ## [0.1.1] — 2026-11-28 — the build that actually starts
 
