@@ -102,8 +102,11 @@ internal static class ScmHost
             Report(ServiceState.Running, 0);
             _core.WaitForStop();
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            // Never die silently: the failure goes to the state-directory
+            // startup log (and the event log) before the SCM exit code is set.
+            try { _core!.LogStartupFailure(ex); } catch { /* best effort on the failure path */ }
             _status.dwWin32ExitCode = 1064; // ERROR_EXCEPTION_IN_SERVICE
         }
         Report(ServiceState.StopPending, 10000);
