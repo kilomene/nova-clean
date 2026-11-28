@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using NovaClean.Ipc;
 
 namespace NovaClean.Desktop.ViewModels;
@@ -22,6 +23,18 @@ public sealed class DashboardViewModel : ViewModelBase
     private string _definitionsVersion = "—";
     public string DefinitionsVersion { get => _definitionsVersion; private set => Set(ref _definitionsVersion, value); }
 
+    private string _engineVersionSummary = "—";
+    public string EngineVersionSummary { get => _engineVersionSummary; private set => Set(ref _engineVersionSummary, value); }
+
+    private string _serviceSummary = "—";
+    public string ServiceSummary { get => _serviceSummary; private set => Set(ref _serviceSummary, value); }
+
+    /// <summary>Most recent service events (newest first), straight from events.list.</summary>
+    public ObservableCollection<EventDto> RecentEvents { get; } = new ObservableCollection<EventDto>();
+
+    private string _recentEventsEmpty = "";
+    public string RecentEventsEmpty { get => _recentEventsEmpty; private set => Set(ref _recentEventsEmpty, value); }
+
     public AsyncRelayCommand RefreshCommand { get; }
     public RelayCommand GoScanCommand { get; }
 
@@ -35,12 +48,23 @@ public sealed class DashboardViewModel : ViewModelBase
     {
         HealthResult? health = null;
         ScanStatusResult? scan = null;
+        EventsListResult? events = null;
+        RecentEvents.Clear();
         await TryServiceAsync(async delegate
         {
             health = await Client.HealthAsync();
             scan = await Client.ScanStatusAsync();
+            events = await Client.EventsListAsync(0);
         });
         if (health == null || scan == null) return; // offline/preview state already set (preview fills below)
+        if (events != null)
+        {
+            foreach (var e in events.Events.OrderByDescending(e => e.Sequence).Take(8))
+                RecentEvents.Add(e);
+            RecentEventsEmpty = RecentEvents.Count == 0
+                ? "No service events recorded yet. Monitoring, scan and detection events will appear here as they happen."
+                : "";
+        }
         ProtectionHeadline =
             !health.EngineAvailable ? "Engine not installed — scanning unavailable" :
             health.Monitor.Running ? "Protected in background — monitoring + behaviour guard run in the service, whether or not this window is open" :
@@ -58,6 +82,11 @@ public sealed class DashboardViewModel : ViewModelBase
             : "Last scan: " + scan.State + " (" + scan.Mode + ") — " + scan.FilesScanned + " file(s), " +
               scan.Detections.Length + " detection(s). " + scan.Message;
         QuarantineSummary = health.QuarantineCount + " item(s) in quarantine";
+        EngineVersionSummary = health.EngineAvailable
+            ? (health.EngineVersion.Length > 0 ? health.EngineVersion : "Available")
+            : "Not installed";
+        ServiceSummary = (health.ServiceVersion.Length > 0 ? "v" + health.ServiceVersion : "—") +
+            " · protocol " + health.ProtocolVersion + " · " + health.ServiceState;
         StatusMessage = "Live data from the NOVA Clean service.";
     }
 
@@ -69,5 +98,9 @@ public sealed class DashboardViewModel : ViewModelBase
         DefinitionsVersion = "SAMPLE-2026.11.28";
         LastScanSummary = "Last scan: completed (quick) — 12,480 file(s), 1 detection(s). (SAMPLE)";
         QuarantineSummary = "2 item(s) in quarantine (SAMPLE)";
+        EngineVersionSummary = "Available (SAMPLE)";
+        ServiceSummary = "v0.1.2 · protocol 1 · running (SAMPLE)";
+        RecentEvents.Add(new EventDto { AtUtc = DateTimeOffset.UtcNow, Type = "scan", Message = "Scan completed (quick): 12,480 file(s), 1 detection(s). (SAMPLE)", Path = "" });
+        RecentEventsEmpty = "";
     }
 }
