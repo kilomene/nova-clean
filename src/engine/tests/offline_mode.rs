@@ -15,14 +15,25 @@ fn engine_sources_contain_no_networking() {
         let path = entry.unwrap().path();
         if path.extension().map(|e| e == "rs").unwrap_or(false) {
             let text = std::fs::read_to_string(&path).unwrap();
-            for needle in ["TcpStream", "UdpSocket", "TcpListener", "reqwest", "curl", "hyper", "std::net"] {
+            for needle in [
+                "TcpStream",
+                "UdpSocket",
+                "TcpListener",
+                "reqwest",
+                "curl",
+                "hyper",
+                "std::net",
+            ] {
                 if text.contains(needle) {
                     offenders.push(format!("{} contains {needle}", path.display()));
                 }
             }
         }
     }
-    assert!(offenders.is_empty(), "networking found in engine: {offenders:?}");
+    assert!(
+        offenders.is_empty(),
+        "networking found in engine: {offenders:?}"
+    );
 }
 
 #[test]
@@ -34,10 +45,16 @@ fn offline_corpus_detects_from_local_db_only() {
          pattern OFF.001 high - Test OfflinePattern hex:4d5a9000deadbeef\n",
     );
     assert!(errors.is_empty());
-    assert_eq!(scan_bytes_with_db(b"abc", "a.bin", &db, 0).verdict, Verdict::ConfirmedMalware);
+    assert_eq!(
+        scan_bytes_with_db(b"abc", "a.bin", &db, 0).verdict,
+        Verdict::ConfirmedMalware
+    );
     let mut pat = b"MZ\x90\x00".to_vec();
     pat.extend_from_slice(&[0xde, 0xad, 0xbe, 0xef]);
-    assert_eq!(scan_bytes_with_db(&pat, "b.bin", &db, 0).verdict, Verdict::ConfirmedMalware);
+    assert_eq!(
+        scan_bytes_with_db(&pat, "b.bin", &db, 0).verdict,
+        Verdict::ConfirmedMalware
+    );
     // Heuristics also run fully offline.
     let r = scan_bytes_with_db(b"vssadmin delete shadows /all", "evil.bat", &db, 0);
     assert!(r.heuristic.score >= 35);
