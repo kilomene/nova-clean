@@ -31,7 +31,9 @@ pub struct CancelToken {
 }
 impl CancelToken {
     pub fn new() -> Self {
-        Self { flag: Arc::new(AtomicBool::new(false)) }
+        Self {
+            flag: Arc::new(AtomicBool::new(false)),
+        }
     }
     pub fn cancel(&self) {
         self.flag.store(true, Ordering::SeqCst);
@@ -225,7 +227,10 @@ pub fn run_scan(
                 continue;
             }
         }
-        let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = file
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         if size > MAX_CONTENT_SCAN_BYTES {
             // Oversized: stream the hash (never load it whole); hash rules
             // still apply, content layers are honestly not run.
@@ -246,10 +251,17 @@ pub fn run_scan(
                         stats.files_clean += 1;
                     }
                     stats.files_scanned += 1;
-                    stats.outcomes.push(FileOutcome { path: path_str.clone(), result, from_cache: false });
+                    stats.outcomes.push(FileOutcome {
+                        path: path_str.clone(),
+                        result,
+                        from_cache: false,
+                    });
                 }
                 Err(err) => {
-                    stats.errors.push(FileError { path: path_str.clone(), error: err.to_string() });
+                    stats.errors.push(FileError {
+                        path: path_str.clone(),
+                        error: err.to_string(),
+                    });
                     stats.files_scanned += 1;
                 }
             }
@@ -277,10 +289,17 @@ pub fn run_scan(
                     }
                 }
                 stats.files_scanned += 1;
-                stats.outcomes.push(FileOutcome { path: path_str.clone(), result, from_cache: false });
+                stats.outcomes.push(FileOutcome {
+                    path: path_str.clone(),
+                    result,
+                    from_cache: false,
+                });
             }
             Err(err) => {
-                stats.errors.push(FileError { path: path_str.clone(), error: err.to_string() });
+                stats.errors.push(FileError {
+                    path: path_str.clone(),
+                    error: err.to_string(),
+                });
                 stats.files_scanned += 1;
             }
         }
@@ -295,9 +314,16 @@ pub fn run_scan(
     stats
 }
 
-pub fn scan_one_file(path: &Path, db: &SignatureDb, today_unix_day: u64) -> std::io::Result<ScanResult> {
+pub fn scan_one_file(
+    path: &Path,
+    db: &SignatureDb,
+    today_unix_day: u64,
+) -> std::io::Result<ScanResult> {
     let bytes = std::fs::read(path)?;
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     Ok(scan_bytes_with_db(&bytes, &name, db, today_unix_day))
 }
 
@@ -371,9 +397,23 @@ mod tests {
         std::fs::write(dir.join("a.txt"), b"clean a").unwrap();
         std::fs::write(dir.join("b.txt"), b"clean b").unwrap();
         let mut cache = ScanCache::new();
-        let s1 = run_scan(&ScanMode::Custom(vec![dir.clone()]), &SignatureDb::builtin(), 0, Some(&mut cache), &CancelToken::new(), &|_| {});
+        let s1 = run_scan(
+            &ScanMode::Custom(vec![dir.clone()]),
+            &SignatureDb::builtin(),
+            0,
+            Some(&mut cache),
+            &CancelToken::new(),
+            &|_| {},
+        );
         assert_eq!(s1.files_skipped_cache, 0);
-        let s2 = run_scan(&ScanMode::Custom(vec![dir.clone()]), &SignatureDb::builtin(), 0, Some(&mut cache), &CancelToken::new(), &|_| {});
+        let s2 = run_scan(
+            &ScanMode::Custom(vec![dir.clone()]),
+            &SignatureDb::builtin(),
+            0,
+            Some(&mut cache),
+            &CancelToken::new(),
+            &|_| {},
+        );
         assert_eq!(s2.files_skipped_cache, 2);
         assert_eq!(s2.files_clean, 2);
         std::fs::remove_dir_all(&dir).ok();
