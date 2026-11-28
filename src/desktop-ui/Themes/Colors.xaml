@@ -36,6 +36,44 @@
   <SolidColorBrush x:Key="Nova.RedDark" Color="{StaticResource Nova.Color.RedDark}"/>
   <SolidColorBrush x:Key="Nova.Blue" Color="{StaticResource Nova.Color.Blue}"/>
 
+  <!-- Depth gradients (v0.1.2 design pass): flat fills read as "basic" against
+       the approved kit; cards, primary actions and the sidebar carry layered
+       gradients in the Nova palette so surfaces have real depth. -->
+  <LinearGradientBrush x:Key="Nova.Gradient.Card" StartPoint="0,0" EndPoint="1,1">
+    <GradientStop Color="#1D232D" Offset="0"/>
+    <GradientStop Color="{StaticResource Nova.Color.Surface}" Offset="0.55"/>
+    <GradientStop Color="{StaticResource Nova.Color.SurfaceMuted}" Offset="1"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="Nova.Gradient.CardRaised" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#262E3C" Offset="0"/>
+    <GradientStop Color="#1A1F28" Offset="0.45"/>
+    <GradientStop Color="{StaticResource Nova.Color.Surface}" Offset="1"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="Nova.Gradient.Primary" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#2ED98F" Offset="0"/>
+    <GradientStop Color="{StaticResource Nova.Color.Emerald}" Offset="0.5"/>
+    <GradientStop Color="{StaticResource Nova.Color.EmeraldDark}" Offset="1"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="Nova.Gradient.Danger" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#F26066" Offset="0"/>
+    <GradientStop Color="{StaticResource Nova.Color.Red}" Offset="0.5"/>
+    <GradientStop Color="{StaticResource Nova.Color.RedDark}" Offset="1"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="Nova.Gradient.Sidebar" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#11151D" Offset="0"/>
+    <GradientStop Color="{StaticResource Nova.Color.Background}" Offset="1"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="Nova.Gradient.Progress" StartPoint="0,0" EndPoint="1,0">
+    <GradientStop Color="{StaticResource Nova.Color.EmeraldDark}" Offset="0"/>
+    <GradientStop Color="{StaticResource Nova.Color.Emerald}" Offset="0.6"/>
+    <GradientStop Color="#7EE2B8" Offset="1"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="Nova.Gradient.Page" StartPoint="0,0" EndPoint="1,1">
+    <GradientStop Color="#10141B" Offset="0"/>
+    <GradientStop Color="{StaticResource Nova.Color.Background}" Offset="0.6"/>
+    <GradientStop Color="#090B0E" Offset="1"/>
+  </LinearGradientBrush>
+
   <!-- Severity brushes: always paired with a text label, never colour alone. -->
   <SolidColorBrush x:Key="Nova.Severity.Critical" Color="{StaticResource Nova.Color.Red}"/>
   <SolidColorBrush x:Key="Nova.Severity.High" Color="{StaticResource Nova.Color.Orange}"/>
