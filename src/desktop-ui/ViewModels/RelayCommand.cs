@@ -14,11 +14,6 @@ public sealed class RelayCommand : ICommand
         _canExecute = canExecute;
     }
 
-    public RelayCommand(Action execute, Func<bool>? canExecute = null)
-        : this(delegate (object? _) { execute(); }, canExecute == null ? null : new Func<object?, bool>(delegate (object? _) { return canExecute(); }))
-    {
-    }
-
     public event EventHandler? CanExecuteChanged;
     public bool CanExecute(object? parameter) => _canExecute == null || _canExecute(parameter);
     public void Execute(object? parameter) => _execute(parameter);
@@ -36,11 +31,6 @@ public sealed class AsyncRelayCommand : ICommand
     {
         _execute = execute;
         _onError = onError;
-    }
-
-    public AsyncRelayCommand(Func<Task> execute, Action<Exception> onError)
-        : this(delegate (object? _) { return execute(); }, onError)
-    {
     }
 
     public event EventHandler? CanExecuteChanged;
