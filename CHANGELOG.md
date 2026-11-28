@@ -113,6 +113,19 @@ engine EICAR, normal-launch aliveness) all remain.
   are copied into the evidence artifact by a dedicated step (an
   absolute path in the artifact definition itself broke the upload —
   upload-artifact cannot mix workspace and outside paths).
+- **Fourth CI attempt produced the evidence, and the true root cause
+  of attempts 2–4 was one line:** the smoke branch of `App.OnStartup`
+  set `StartupUri = null` to suppress the shell window — and the WPF
+  `StartupUri` setter throws `ArgumentNullException` for null. The
+  exception fired before the smoke driver ever started: attempt 2
+  died instantly via the fatal-error handler, attempts 3–4 hung
+  windowless until the step budget expired after that handler was
+  taught not to shut down in smoke mode. **Fix at the root:** App.xaml
+  declares no `StartupUri` at all; `OnStartup` is now the single
+  window-creation path — it builds the shell for a normal launch and
+  starts the smoke driver for `--smoke-test`. The collected crash log
+  named the exact exception, file and line; that evidence pipeline is
+  now a permanent part of the gate.
 
 ## [0.1.1] — 2026-11-28 — the build that actually starts
 
