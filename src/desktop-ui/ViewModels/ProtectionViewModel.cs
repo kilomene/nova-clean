@@ -26,7 +26,7 @@ public sealed class ProtectionViewModel : ViewModelBase
 
     public ProtectionViewModel()
     {
-        RefreshCommand = new AsyncRelayCommand(LoadAsync, delegate (Exception ex) { StatusMessage = ex.Message; });
+        RefreshCommand = new AsyncRelayCommand(delegate (object? _) { return LoadAsync(); }, delegate (Exception ex) { StatusMessage = ex.Message; });
     }
 
     public override async Task LoadAsync()
