@@ -192,10 +192,16 @@ pub fn build_plan(trace: &TraceMap) -> RemediationPlan {
         steps.push(PlanStep::QuarantineFile { path: f.clone() });
     }
     for (key, _current, clean) in &trace.settings {
-        steps.push(PlanStep::RestoreSetting { key: key.clone(), clean_value: clean.clone() });
+        steps.push(PlanStep::RestoreSetting {
+            key: key.clone(),
+            clean_value: clean.clone(),
+        });
     }
     steps.push(PlanStep::VerifyClean);
-    RemediationPlan { threat_name: trace.threat_name.clone(), steps }
+    RemediationPlan {
+        threat_name: trace.threat_name.clone(),
+        steps,
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -207,7 +213,10 @@ pub struct RemediationPolicy {
 }
 impl Default for RemediationPolicy {
     fn default() -> Self {
-        Self { allow_heuristic_actions: false, allow_process_stop: true }
+        Self {
+            allow_heuristic_actions: false,
+            allow_process_stop: true,
+        }
     }
 }
 
@@ -268,9 +277,13 @@ pub fn execute_plan(
                         entry.id, entry.kind, entry.target
                     ))?;
                     report.persistence_backups.push(backup);
-                    report.executed.push(format!("remove_persistence:{}", entry.id));
+                    report
+                        .executed
+                        .push(format!("remove_persistence:{}", entry.id));
                 }
-                Err(e) => report.failed.push(format!("remove_persistence:{}: {e}", entry.id)),
+                Err(e) => report
+                    .failed
+                    .push(format!("remove_persistence:{}: {e}", entry.id)),
             },
             PlanStep::QuarantineFile { path } => match exec.quarantine_file(path) {
                 Ok(qid) => {
@@ -284,7 +297,9 @@ pub fn execute_plan(
                 let prior = platform.read_setting(key).unwrap_or_default();
                 match exec.restore_setting(key, clean_value) {
                     Ok(()) => {
-                        exec.journal(&format!("RESTORE_SETTING {key} was={prior} now={clean_value}"))?;
+                        exec.journal(&format!(
+                            "RESTORE_SETTING {key} was={prior} now={clean_value}"
+                        ))?;
                         report.setting_backups.push((key.clone(), prior));
                         report.executed.push(format!("restore_setting:{key}"));
                     }
@@ -319,7 +334,10 @@ pub fn verify_clean(platform: &dyn Platform, threat: &ThreatProfile) -> Verifica
     for (k, _, _) in &trace.settings {
         remaining.push(format!("setting:{k}"));
     }
-    VerificationResult { traces_remaining: remaining.len(), remaining }
+    VerificationResult {
+        traces_remaining: remaining.len(),
+        remaining,
+    }
 }
 
 /// Undo a remediation from its execution report: re-add removed persistence
@@ -374,7 +392,10 @@ mod tests {
         fn stop_process(&mut self, name: &str) -> Result<bool, String> {
             Ok(self.processes.remove(name))
         }
-        fn remove_persistence(&mut self, entry: &PersistenceEntry) -> Result<PersistenceEntry, String> {
+        fn remove_persistence(
+            &mut self,
+            entry: &PersistenceEntry,
+        ) -> Result<PersistenceEntry, String> {
             let at = self
                 .persistence
                 .iter()
@@ -436,8 +457,10 @@ mod tests {
             target: "\"C:\\Program Files\\OneDrive\\OneDrive.exe\"".into(),
             location: "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run".into(),
         });
-        p.settings.insert("proxy.server".into(), "203.0.113.66:8080".into());
-        p.settings.insert("defender.exclusions".into(), "C:\\Temp".into());
+        p.settings
+            .insert("proxy.server".into(), "203.0.113.66:8080".into());
+        p.settings
+            .insert("defender.exclusions".into(), "C:\\Temp".into());
         let threat = ThreatProfile {
             threat_name: "Trojan.Synthetic".into(),
             files: vec!["C:\\Temp\\evil.exe".into()],
@@ -471,7 +494,8 @@ mod tests {
         assert!(matches!(plan.steps[0], PlanStep::StopProcess { .. }));
         assert!(matches!(plan.steps.last(), Some(PlanStep::VerifyClean)));
         let reader = p.clone();
-        let report = execute_plan(&plan, true, &RemediationPolicy::default(), &reader, &mut p).unwrap();
+        let report =
+            execute_plan(&plan, true, &RemediationPolicy::default(), &reader, &mut p).unwrap();
         assert!(report.failed.is_empty(), "{:?}", report.failed);
         let v = verify_clean(&p, &threat);
         assert_eq!(v.traces_remaining, 0, "remaining: {:?}", v.remaining);
@@ -497,11 +521,15 @@ mod tests {
         let (mut p, threat) = infected_platform();
         let plan = build_plan(&build_trace_map(&p, &threat));
         let reader = p.clone();
-        let report = execute_plan(&plan, true, &RemediationPolicy::default(), &reader, &mut p).unwrap();
+        let report =
+            execute_plan(&plan, true, &RemediationPolicy::default(), &reader, &mut p).unwrap();
         assert_eq!(verify_clean(&p, &threat).traces_remaining, 0);
         let done = rollback(&report, &mut p).unwrap();
         assert_eq!(done.len(), 4); // 2 persistence + 2 settings
         assert!(p.persistence.iter().any(|e| e.id == "HKCU\\Run\\Evil"));
-        assert_eq!(p.read_setting("proxy.server").as_deref(), Some("203.0.113.66:8080"));
+        assert_eq!(
+            p.read_setting("proxy.server").as_deref(),
+            Some("203.0.113.66:8080")
+        );
     }
 }
