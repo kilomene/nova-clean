@@ -50,13 +50,27 @@ public sealed class DashboardViewModel : ViewModelBase
         ScanStatusResult? scan = null;
         EventsListResult? events = null;
         RecentEvents.Clear();
-        await TryServiceAsync(async delegate
+        // Health ALONE defines connectivity — it is the service's own
+        // liveness answer. (Previously health+scan+events ran as one
+        // all-or-nothing batch while the code below proceeded on partial
+        // results: a late failure flipped the VM to "Offline", then the
+        // live data was applied on top — a red "service is not reachable"
+        // banner over live data, caught by the v0.1.2 smoke screenshot.)
+        bool online = await TryServiceAsync(async delegate
         {
             health = await Client.HealthAsync();
+        });
+        if (health == null || !online) return; // offline/preview state already set (preview fills below)
+        // Best-effort extras: a failure here must not contradict the
+        // connection health just proved, so it is caught quietly and the
+        // affected fields keep their honest defaults.
+        try
+        {
             scan = await Client.ScanStatusAsync();
             events = await Client.EventsListAsync(0);
-        });
-        if (health == null || scan == null) return; // offline/preview state already set (preview fills below)
+        }
+        catch (Exception) { /* connection already proven; partial data stays honest */ }
+        if (scan == null) return;
         if (events != null)
         {
             foreach (var e in events.Events.OrderByDescending(e => e.Sequence).Take(8))
