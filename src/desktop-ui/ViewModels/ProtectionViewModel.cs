@@ -22,6 +22,9 @@ public sealed class ProtectionViewModel : ViewModelBase
     private string _watchedFolders = "";
     public string WatchedFolders { get => _watchedFolders; private set => Set(ref _watchedFolders, value); }
 
+    private string _monitorStats = "";
+    public string MonitorStats { get => _monitorStats; private set => Set(ref _monitorStats, value); }
+
     public AsyncRelayCommand RefreshCommand { get; }
 
     public ProtectionViewModel()
@@ -51,6 +54,9 @@ public sealed class ProtectionViewModel : ViewModelBase
             GuardDetail = (health.Guards.RansomwareGuardRunning
                 ? "RUNNING — user-mode behavioural observation (rename/write bursts are reported)."
                 : "NOT RUNNING. ") + " " + health.Guards.RansomwareGuardNote;
+            MonitorStats = "Monitor mode: " + health.Monitor.Mode +
+                " · Dropped events: " + health.Monitor.DroppedEventCount +
+                " · Guard mode: " + health.Guards.RansomwareGuardMode;
             StatusMessage = "Live protection state from the service.";
         }
         _loading = false;
@@ -74,5 +80,6 @@ public sealed class ProtectionViewModel : ViewModelBase
         MonitorDetail = "RUNNING — user-mode FileSystemWatcher monitoring (SAMPLE).";
         WatchedFolders = "Watched folders: Desktop · Documents · Downloads (SAMPLE)";
         GuardDetail = "RUNNING — user-mode behavioural observation. (SAMPLE) User-mode observation only; no kernel driver.";
+        MonitorStats = "Monitor mode: user-mode-filesystem-watcher · Dropped events: 0 · Guard mode: user-mode-behavioural (SAMPLE)";
     }
 }
