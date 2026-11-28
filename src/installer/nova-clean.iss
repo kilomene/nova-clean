@@ -11,6 +11,21 @@
 ; and the Rust engine binary when present in the build output (optional file —
 ; the service honestly reports "engine unavailable" when it is absent).
 ;
+; AUTO-START (owner requirement): the service is registered with start= auto
+; (Automatic — NOT delayed-auto) plus SCM failure-recovery actions (restart
+; 5s/15s/60s), and the desktop app gets a per-user logon entry ([Registry]
+; HKCU Run) so the UI opens at sign-in. Protection itself lives in the
+; service and does not depend on the UI being open.
+;
+; OPTIONAL COMPONENT — cloudflared (Agent Access tunnel): cloudflared is
+; NEVER bundled in this installer. If the owner wants the tunnel, they
+; install cloudflared separately and place cloudflared.exe in
+; {app}\cloudflared\ (the service also searches %ProgramData%\NovaClean\tunnel\
+; and PATH), create the tunnel + DNS record for win-agt.novamail.store in
+; their own Cloudflare account, and put config.yml + the credentials file
+; in %ProgramData%\NovaClean\tunnel\. The [Dirs] section creates that folder.
+; See docs/AGENT_ACCESS.md.
+;
 ; Uninstall contract: stop + remove the service, delete ONLY app-owned files
 ; and directories. User documents are never touched. Quarantine contents are
 ; KEPT by default; removal is offered as an explicit owner choice (see [Code]).
@@ -56,6 +71,15 @@ Source: "..\..\build\release\NovaClean.Ipc.dll"; DestDir: "{app}"; Flags: ignore
 ; as unavailable when this file is absent.
 Source: "..\..\build\release\nova-clean-engine.exe"; DestDir: "{app}\engine"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "README-INSTALL.txt"; DestDir: "{app}"; Flags: ignoreversion
+
+[Registry]
+; Desktop app auto-launch at user logon (per-user; removed on uninstall).
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "NOVA Clean"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue
+
+[Dirs]
+; Owner-placed tunnel configuration lives here (config.yml + credentials,
+; created at install time by the owner — never by this installer).
+Name: "{commonappdata}\NovaClean\tunnel"
 
 [Icons]
 Name: "{group}\NOVA Clean"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"
