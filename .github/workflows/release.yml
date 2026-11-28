@@ -148,6 +148,37 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force build\smoke | Out-Null
           $crashLog = Join-Path $env:ProgramData "NovaClean\logs\ui-crash.log"
+          # BISECTION PROBES (diagnostic only — the hard gate stays the
+          # installed-tree launch below): run 2 proved the installed app dies
+          # instantly with FileNotFoundException 'WindowsBase' although every
+          # file is present. Probe each stage — publish output, staged
+          # payload, installed tree — to isolate where it breaks.
+          function Test-Launch([string]$label, [string]$exePath) {
+            if (Test-Path $crashLog) { Remove-Item $crashLog -Force }
+            try {
+              $p = Start-Process $exePath -PassThru -ErrorAction Stop
+              Start-Sleep -Seconds 10
+              $p.Refresh()
+              if ($p.HasExited) {
+                "PROBE ${label}: EXITED (code $($p.ExitCode))"
+                if (Test-Path $crashLog) { "PROBE ${label} crash log:"; Get-Content $crashLog | Write-Host }
+              } else {
+                "PROBE ${label}: ALIVE after 10s"
+                Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+              }
+            } catch {
+              "PROBE ${label}: LAUNCH ERROR $($_.Exception.Message)"
+            }
+          }
+          Test-Launch "publish-output" (Join-Path $PWD "build\publish\desktop\NovaClean.exe")
+          Test-Launch "staged-payload" (Join-Path $PWD "build\payload\NovaClean.exe")
+          "===== installed WindowsBase.dll ====="
+          $wb = Join-Path $env:ProgramFiles "NovaClean\WindowsBase.dll"
+          if (Test-Path $wb) { $f = Get-Item $wb; "WindowsBase.dll present, $($f.Length) bytes" } else { "WindowsBase.dll MISSING from install dir" }
+          "===== installed NovaClean.runtimeconfig.json ====="
+          Get-Content (Join-Path $env:ProgramFiles "NovaClean\NovaClean.runtimeconfig.json") | Write-Host
+          "===== WindowsBase entries in installed NovaClean.deps.json ====="
+          Select-String -Path (Join-Path $env:ProgramFiles "NovaClean\NovaClean.deps.json") -Pattern "WindowsBase" | ForEach-Object { $_.Line.Trim() }
           if (Test-Path $crashLog) { Remove-Item $crashLog -Force }
           $exe = Join-Path $env:ProgramFiles "NovaClean\NovaClean.exe"
           $proc = Start-Process $exe -PassThru
