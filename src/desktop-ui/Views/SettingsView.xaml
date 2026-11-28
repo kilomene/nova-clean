@@ -66,10 +66,11 @@
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
-          <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-            <TextBox Style="{StaticResource Nova.TextBox}" Width="420" Text="{Binding NewExclusion}"/>
-            <Button Content="Add exclusion" Style="{StaticResource Nova.Button.Secondary}" Command="{Binding AddExclusionCommand}" Margin="8,0,0,0"/>
-          </StackPanel>
+          <Grid Margin="0,6,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBox Grid.Column="0" Style="{StaticResource Nova.TextBox}" Text="{Binding NewExclusion}"/>
+            <Button Grid.Column="1" Content="Add exclusion" Style="{StaticResource Nova.Button.Secondary}" Command="{Binding AddExclusionCommand}" Margin="8,0,0,0"/>
+          </Grid>
         </StackPanel>
       </Border>
 
