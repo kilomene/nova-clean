@@ -1,0 +1,123 @@
+# NOVA Clean IPC Protocol — v1
+
+Shared contract: `src/ipc/` (project `NovaClean.Ipc`, net8.0, framework-only).
+Both the Windows service (`NovaCleanService`) and the desktop UI use this one
+library; there is no second copy of the constants anywhere.
+
+## Transport
+
+- Windows named pipe: **`NovaClean.Service.v1`**
+- Direction: bidirectional byte stream. One request frame → one response frame.
+- Session policy: **one client session at a time**. The server accept loop is
+  strictly sequential; a second concurrent connection waits in the pipe
+  backlog until the first session closes. Privileged operations are never
+  interleaved between two UI sessions.
+
+## Framing
+
+| Field | Size | Encoding |
+|---|---|---|
+| Length prefix | 4 bytes | Little-endian unsigned integer = payload length |
+| Payload | N bytes | UTF-8 JSON (one request or response object) |
+
+- **Maximum message: 64 KiB (65,536 bytes) of payload.** A frame announcing a
+  larger payload is a protocol violation: the server drops the session without
+  responding. The client likewise refuses to send oversized requests.
+- There are **no server-push frames** in v1. Clients poll: `scan.status` for
+  scan progress and `events.list` (with `sinceSequence`) for events.
+
+## Envelopes
+
+Request:
+
+```json
+{ "id": "<opaque string>", "command": "<command>", "payload": { } }
+```
+
+`payload` is omitted/null for parameterless commands; commands that take no
+payload reject unexpected payload fields.
+
+Response:
+
+```json
+{ "id": "<echoed>", "ok": true,  "result": { } }
+{ "id": "<echoed>", "ok": false, "errorCode": "<code>", "errorMessage": "<text>" }
+```
+
+Error codes: `unknown_command`, `invalid_request`, `message_too_large`,
+`invalid_field`, `not_found`, `conflict`, `engine_unavailable`, `internal_error`.
+
+## Command table (fixed set — nothing else exists)
+
+| Command | Payload | Result | Notes |
+|---|---|---|---|
+| `health` | — | `HealthResult` | Service/engine state, monitor + guard state, quarantine count. |
+| `scan.start` | `{mode: quick\|full\|custom, paths?: string[]}` | `ScanStatusResult` | `paths` required non-empty for custom, forbidden otherwise; max 32; every path must exist. `conflict` if a scan is running. |
+| `scan.cancel` | — | `ScanStatusResult` | Cooperative cancellation. |
+| `scan.status` | — | `ScanStatusResult` | Includes `lastScan`-style fields inline: state, files scanned/total, current path, and `detections[]` from the most recent scan. |
+| `quarantine.list` | — | `{items: QuarantineItemDto[]}` | Items carry opaque `id`s only. |
+| `quarantine.restore` | `{id}` | `{ok, id}` | Id resolved inside the quarantine store only. Refuses to overwrite an existing file at the original path. |
+| `quarantine.delete` | `{id}` | `{ok, id}` | Permanently deletes the stored file for that id. |
+| `settings.get` | — | `SettingsDto` | |
+| `settings.set` | `{settings: {key: value}}` | `SettingsDto` | Allow-listed keys only (below); any unknown key or wrong type rejects the whole request. |
+| `events.list` | `{sinceSequence?: long, type?: string}` | `{events: EventDto[], latestSequence}` | Max 100 events per call. Types: `monitor`, `detection`, `scan`, `settings`, `service`, `update`, `guard`. |
+| `updates.check` | — | `UpdatesCheckResult` | Honest stub: reports `not-configured` when no signed update source exists (the default). Signed-manifest verification lives in the Rust updater; the service never downloads or applies updates. |
+| `agent.status` | — | `AgentStatusResult` | Phase 9: Agent Access enabled/listener/gate state. Read-only. |
+| `agent.consent` | `{granted: bool, planId: string}` | `AgentStatusResult` | **Owner-only approval action.** Sets/revokes consent for exactly one proposed plan. |
+| `agent.killswitch` | — | `AgentStatusResult` | Clears plan+consent, stops the Agent API listener, disables Agent Access. Re-enable only via Settings. |
+| `agent.rotateToken` | — | `AgentStatusResult` | Regenerates the Agent API token; the old token is invalid immediately. The new token is never returned over IPC — it is read from the service data dir by the owner. |
+| `agent.audit` | `{max?: int (1..200)}` | `{entries: AuditEntryDto[]}` | Recent Agent API audit entries (newest last). |
+
+### settings.set allow-list (the ONLY settable keys)
+
+| Key | Type | Meaning |
+|---|---|---|
+| `realTimeProtection` | bool | User-mode FileSystemWatcher monitoring on/off |
+| `scheduledScanEnabled` | bool | Scheduled quick scan on/off |
+| `scheduledScanTime` | string | `"HH:mm"` 24-hour local time |
+| `cloudReputation` | bool | Recorded preference; the service itself performs no cloud lookup |
+| `exclusions` | string[] | Max 100 paths excluded from monitor/scheduled handling |
+| `agentAccessEnabled` | bool | Phase 9: localhost Agent API runs only when true (default **false**). Setting it true also clears a previously engaged kill switch — the owner's Settings action is the only way back. |
+
+## Security model
+
+- **The pipe ACL is the authorization boundary.** The server creates the pipe
+  with a `PipeSecurity` granting access only to: the current user (service
+  account / owner session), `SYSTEM`, and `Administrators`. Other local
+  accounts cannot open the pipe at all.
+- **No arbitrary anything.** There is no exec command, no arbitrary file
+  read/write/delete. Quarantine operations take an opaque id that is resolved
+  inside the quarantine store (files are stored under the id itself, so a
+  hostile id cannot escape the quarantine directory).
+- **Validation is total.** Unknown command → `unknown_command`. Unknown field
+  or settings key, wrong JSON type, oversized frame → the request (or the
+  session, for framing violations) is rejected.
+- **Phase 9 separation:** the localhost Agent API can *read* approval-gate
+  state but has **no route** that sets consent, disengages the kill switch, or
+  rotates the token. Those exist only as the IPC commands above, reachable
+  only from the owner's local UI over this ACL'd pipe. See
+  `docs/AGENT_ACCESS.md` for the Agent Access architecture.
+
+## Health result — monitor/guards fields
+
+`health.monitor`: `{running, mode: "user-mode-filesystem-watcher",
+watchedFolders[], droppedEventCount}` — the mode string is deliberate:
+monitoring is user-mode FileSystemWatcher observation, **not** kernel/minifilter
+interception (see `docs/REALTIME_MONITORING.md`).
+
+`health.guards`: `{ransomwareGuardRunning, ransomwareGuardMode:
+"user-mode-behavioural", ransomwareGuardNote}` — the guard observes rename/write
+bursts and reports them; it cannot block writes.
+
+## Scan behaviour when the engine is absent
+
+The Rust engine ships as `nova-clean-engine.exe` beside the service (or via
+`NOVACLEAN_ENGINE_PATH`). If it is not installed, `health.engineAvailable` is
+false, `engineState` says so, and a scan ends in state `engine-unavailable`
+with zero files scanned. The service never invents detections or versions.
+
+## Versioning
+
+Protocol version is `1` (reported in `health.protocolVersion`). Breaking
+changes bump the pipe name suffix (`NovaClean.Service.v2`) rather than
+silently changing v1 semantics.
