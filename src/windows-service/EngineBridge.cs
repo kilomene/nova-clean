@@ -37,6 +37,9 @@ public sealed class EngineBridge
 
     public bool Available => _enginePath != null;
 
+    /// <summary>Absolute path of the resolved engine binary, or null when it is not installed.</summary>
+    public string? ResolvedPath => _enginePath;
+
     public string State => Available ? "available" : "engine binary not installed";
 
     public string Version
