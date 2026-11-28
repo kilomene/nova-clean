@@ -22,6 +22,19 @@ All notable changes to NOVA Clean are documented here.
   `NovaCleanService.dll`, `NovaCleanService.runtimeconfig.json` and
   `engine\nova-clean-engine.exe` are all present in the payload.
   The Inno script installs the full payload recursively.
+- **Second packaging bug, caught by the new smoke gate before
+  publish:** the first v0.1.1 attempts staged both publish outputs
+  merged into ONE flat folder (`Copy-Item -Force`). The service's
+  publish output carries a 16,208-byte stub `WindowsBase.dll`
+  (framework-reference facade), which overwrote the desktop's real
+  2,254,632-byte implementation — the app died instantly with
+  `FileNotFoundException: WindowsBase` even though every file was
+  "present" (bisection-proven in CI run 46189721244; the publish
+  output alone launched fine, the merged payload did not). **Fix:**
+  the outputs are never merged — desktop at `{app}`, service in its
+  own `{app}\service`, engine in `{app}\service\engine`. Final
+  release run 46190603616 passed all five smoke steps and published:
+  `NovaClean-Setup-0.1.1.exe`, 75,563,415 bytes.
 
 ### Added — runtime smoke test gates the release (owner requirement)
 - The release workflow now **installs the freshly built installer on
