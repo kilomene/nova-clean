@@ -39,9 +39,19 @@ fn load_db(args: &[String]) -> SignatureDb {
 }
 
 fn print_scan(mode: ScanMode, db: &SignatureDb) -> ExitCode {
-    let stats = run_scan(&mode, db, today_unix_day(), None, &CancelToken::new(), &|e| {
-        eprintln!("progress files={}/{} current={}", e.files_done, e.files_total, e.current_path);
-    });
+    let stats = run_scan(
+        &mode,
+        db,
+        today_unix_day(),
+        None,
+        &CancelToken::new(),
+        &|e| {
+            eprintln!(
+                "progress files={}/{} current={}",
+                e.files_done, e.files_total, e.current_path
+            );
+        },
+    );
     println!("files_scanned={}", stats.files_scanned);
     println!("files_clean={}", stats.files_clean);
     println!("detections={}", stats.detections);
@@ -92,7 +102,8 @@ fn main() -> ExitCode {
             };
             match op.as_str() {
                 "add" => {
-                    let (Some(f), Some(t), Some(m)) = (args.get(3), args.get(4), args.get(5)) else {
+                    let (Some(f), Some(t), Some(m)) = (args.get(3), args.get(4), args.get(5))
+                    else {
                         eprintln!("usage: quarantine <dir> add <file> <threat> <method>");
                         return ExitCode::from(64);
                     };
@@ -108,25 +119,25 @@ fn main() -> ExitCode {
                         }
                     }
                 }
-                "list" => {
-                    match store.list() {
-                        Ok(items) => {
-                            for (r, integrity) in items {
-                                println!(
-                                    "id={} threat={} original={} integrity={:?}",
-                                    r.id, r.threat_name, r.original_path, integrity
-                                );
-                            }
-                            ExitCode::SUCCESS
+                "list" => match store.list() {
+                    Ok(items) => {
+                        for (r, integrity) in items {
+                            println!(
+                                "id={} threat={} original={} integrity={:?}",
+                                r.id, r.threat_name, r.original_path, integrity
+                            );
                         }
-                        Err(e) => {
-                            eprintln!("list failed: {e}");
-                            ExitCode::from(2)
-                        }
+                        ExitCode::SUCCESS
                     }
-                }
+                    Err(e) => {
+                        eprintln!("list failed: {e}");
+                        ExitCode::from(2)
+                    }
+                },
                 "restore" => {
-                    let Some(id) = args.get(3) else { return ExitCode::from(64) };
+                    let Some(id) = args.get(3) else {
+                        return ExitCode::from(64);
+                    };
                     match store.restore(id, false) {
                         Ok(p) => {
                             println!("restored={}", p.display());
@@ -139,7 +150,9 @@ fn main() -> ExitCode {
                     }
                 }
                 "delete" => {
-                    let Some(id) = args.get(3) else { return ExitCode::from(64) };
+                    let Some(id) = args.get(3) else {
+                        return ExitCode::from(64);
+                    };
                     match store.delete_permanent(id) {
                         Ok(()) => {
                             println!("deleted={id}");
@@ -161,7 +174,9 @@ fn main() -> ExitCode {
             };
             let text = std::fs::read_to_string(mf).unwrap_or_default();
             let key = std::fs::read(kf).unwrap_or_default();
-            match parse_manifest(&text).and_then(|m| verify_manifest(&m, &key, day.parse().unwrap_or(0))) {
+            match parse_manifest(&text)
+                .and_then(|m| verify_manifest(&m, &key, day.parse().unwrap_or(0)))
+            {
                 Ok(()) => {
                     println!("update_manifest=valid");
                     ExitCode::SUCCESS
