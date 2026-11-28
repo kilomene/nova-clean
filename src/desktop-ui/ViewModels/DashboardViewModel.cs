@@ -27,7 +27,7 @@ public sealed class DashboardViewModel : ViewModelBase
 
     public DashboardViewModel()
     {
-        RefreshCommand = new AsyncRelayCommand(LoadAsync, delegate (Exception ex) { StatusMessage = ex.Message; });
+        RefreshCommand = new AsyncRelayCommand(delegate (object? _) { return LoadAsync(); }, delegate (Exception ex) { StatusMessage = ex.Message; });
         GoScanCommand = new RelayCommand(delegate { AppServices.Navigate("ScanCenter"); });
     }
 
