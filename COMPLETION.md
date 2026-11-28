@@ -36,10 +36,19 @@ claims below were incomplete in a way that mattered:
   visible dialog naming that path before exit. The service traces every
   start (incl. the resolved engine path) and every startup failure to
   `%ProgramData%\NovaClean\logs\service-startup.log`.
+- **Runtime smoke test (the new proof standard):** the release
+  workflow now installs the freshly built installer on the Windows CI
+  runner before publishing: silent install, installed-tree assertion,
+  service Automatic + reaches Running (startup log verified), installed
+  engine detects the EICAR test file, desktop app launched and still
+  alive after 15 s with no `ui-crash.log`. Any failure fails the
+  workflow and **no release is published**. Compile-green alone no
+  longer ships anything.
 - **Status of the fix:** verified in CI (payload contents asserted,
-  installer built from the full payload). Runtime on a real Windows PC
-  is **to be re-proven by the owner's reinstall of 0.1.1** — that
-  proof is deliberately NOT claimed here in advance.
+  installer built from the full payload, runtime smoke test green —
+  run link in the v0.1.1 release verification below). Runtime on the
+  owner's own Windows PC is **to be re-proven by the owner's reinstall
+  of 0.1.1** — that proof is deliberately NOT claimed here in advance.
 
 ## What is functional
 
