@@ -85,9 +85,15 @@ Error codes: `unknown_command`, `invalid_request`, `message_too_large`,
 ## Security model
 
 - **The pipe ACL is the authorization boundary.** The server creates the pipe
-  with a `PipeSecurity` granting access only to: the current user (service
-  account / owner session), `SYSTEM`, and `Administrators`. Other local
-  accounts cannot open the pipe at all.
+  with a `PipeSecurity` granting `FullControl` to `SYSTEM` and
+  `Administrators`, and `ReadWrite` to **Authenticated Users**. The desktop
+  UI runs as the logged-on user — not as the service account — so the
+  interactive user must hold pipe access or the UI can never connect
+  (v0.1.1 granted only the service's own account and the owner's UI was
+  denied on every screen; fixed in v0.1.2). Anonymous/unauthenticated
+  principals get nothing: an authenticated local session is required to open
+  the pipe at all, and once connected, the fixed command set + total
+  validation below is the boundary on what any client can do.
 - **No arbitrary anything.** There is no exec command, no arbitrary file
   read/write/delete. Quarantine operations take an opaque id that is resolved
   inside the quarantine store (files are stored under the id itself, so a
