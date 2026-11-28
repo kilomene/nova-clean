@@ -71,6 +71,148 @@ jobs:
           Get-ChildItem build\release\NovaClean-Setup-*.exe |
             ForEach-Object { "INSTALLER: $($_.Name) $($_.Length) bytes" }
 
+      # ============ RUNTIME SMOKE TEST (gates the release publish) ============
+      # v0.1.0 published on compile-green alone and could not start on a real
+      # PC. From 0.1.1 on, the installer must INSTALL, the service must RUN,
+      # the app must LAUNCH AND STAY ALIVE, and the installed engine must
+      # DETECT — on this real Windows runner — before anything is published.
+      # These are ordinary sequential steps: any failure stops the job and
+      # the publish step below never runs.
+      - name: "SMOKE 1/5: Install the freshly built installer silently"
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem build\release\NovaClean-Setup-*.exe | Select-Object -First 1
+          if ($null -eq $installer) { throw "Installer exe not found in build\release" }
+          "Installing $($installer.Name) ($($installer.Length) bytes)"
+          $p = Start-Process $installer.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installer exited with code $($p.ExitCode)" }
+
+      - name: "SMOKE 2/5: Assert the installed tree is complete"
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:ProgramFiles "NovaClean"
+          $required = @(
+            "NovaClean.exe", "NovaClean.dll", "NovaClean.runtimeconfig.json", "NovaClean.deps.json",
+            "NovaCleanService.exe", "NovaCleanService.dll", "NovaCleanService.runtimeconfig.json", "NovaCleanService.deps.json",
+            "engine\nova-clean-engine.exe"
+          )
+          $missing = $required | Where-Object { -not (Test-Path (Join-Path $app $_)) }
+          if ($missing) { throw "Installed tree is INCOMPLETE - missing: $($missing -join ', ')" }
+          $files = Get-ChildItem $app -Recurse -File
+          "INSTALLED: $($files.Count) files under $app"
+
+      - name: "SMOKE 3/5: Service exists, Automatic, reaches Running, startup log sane"
+        shell: pwsh
+        run: |
+          $wmi = Get-CimInstance Win32_Service -Filter "Name='NovaCleanService'" -ErrorAction Stop
+          "Service StartMode: $($wmi.StartMode), State: $($wmi.State)"
+          if ($wmi.StartMode -ne "Auto") { throw "Service StartType is '$($wmi.StartMode)', expected 'Auto' (Automatic)" }
+          Start-Service NovaCleanService -ErrorAction SilentlyContinue
+          $deadline = (Get-Date).AddSeconds(90)
+          do {
+            Start-Sleep -Seconds 2
+            $svc = Get-Service NovaCleanService
+          } while ($svc.Status -ne 'Running' -and (Get-Date) -lt $deadline)
+          if ($svc.Status -ne 'Running') { throw "Service did not reach Running (state: $($svc.Status))" }
+          "Service is RUNNING."
+          $log = Join-Path $env:ProgramData "NovaClean\logs\service-startup.log"
+          if (-not (Test-Path $log)) { throw "Service startup log not found at $log" }
+          $content = Get-Content $log -Raw
+          $content | Write-Host
+          if ($content -notmatch "startup succeeded") { throw "Startup log does not report a successful startup" }
+          if ($content -match "STARTUP FAILED") { throw "Startup log contains a STARTUP FAILED entry" }
+          $engineLine = ($content -split "`n" | Where-Object { $_ -match "Engine path:" } | Select-Object -Last 1)
+          "Engine path resolved by the service: $engineLine"
+
+      - name: "SMOKE 4/5: Installed engine detects EICAR"
+        shell: pwsh
+        run: |
+          $engine = Join-Path $env:ProgramFiles "NovaClean\engine\nova-clean-engine.exe"
+          $ver = & $engine version
+          "Engine version output: $ver"
+          $eicar = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
+          $tmp = Join-Path $env:TEMP "eicar-smoke-test.com"
+          [System.IO.File]::WriteAllText($tmp, $eicar)
+          try {
+            $out = & $engine scan-file $tmp
+            "Engine scan-file output: $out"
+            $json = $out | ConvertFrom-Json
+            if ($json.verdict -ne "malicious") { throw "Engine verdict on the EICAR fixture was '$($json.verdict)', expected 'malicious'" }
+            "Engine verdict: malicious (as required)."
+          } finally {
+            Remove-Item $tmp -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: "SMOKE 5/5: Desktop app launches, stays alive 15s, writes no crash log"
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build\smoke | Out-Null
+          $crashLog = Join-Path $env:ProgramData "NovaClean\logs\ui-crash.log"
+          if (Test-Path $crashLog) { Remove-Item $crashLog -Force }
+          $exe = Join-Path $env:ProgramFiles "NovaClean\NovaClean.exe"
+          $proc = Start-Process $exe -PassThru
+          "Launched NovaClean.exe, PID $($proc.Id). Waiting 15 seconds..."
+          Start-Sleep -Seconds 15
+          $proc.Refresh()
+          if ($proc.HasExited) { throw "NovaClean.exe EXITED within 15 seconds (exit code $($proc.ExitCode)) - startup crash" }
+          "NovaClean.exe is still alive after 15s."
+          # Best-effort screenshot: CI runners are usually a non-interactive
+          # session, so capture may fail or be blank. Non-gating by design;
+          # the gate is process-alive + no crash log (see step name).
+          try {
+            Add-Type -AssemblyName System.Windows.Forms
+            Add-Type -AssemblyName System.Drawing
+            $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+            $gfx = [System.Drawing.Graphics]::FromImage($bmp)
+            $gfx.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+            $bmp.Save((Join-Path $PWD "build\smoke\smoke-screenshot.png"))
+            "Screenshot captured."
+          } catch {
+            "Screenshot not available in this runner session: $($_.Exception.Message)"
+          }
+          if (Test-Path $crashLog) {
+            Get-Content $crashLog | Write-Host
+            throw "ui-crash.log WAS created during the smoke launch (see above)"
+          }
+          "No ui-crash.log - clean startup."
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+
+      - name: Upload smoke-test evidence (screenshot if captured)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: novaclean-smoke-evidence
+          path: build/smoke/**
+          if-no-files-found: ignore
+
+      - name: "SMOKE cleanup: uninstall + remove service (always)"
+        if: always()
+        shell: pwsh
+        run: |
+          try {
+            $unins = Join-Path $env:ProgramFiles "NovaClean\unins000.exe"
+            if (Test-Path $unins) {
+              Start-Process $unins -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -PassThru | Out-Null
+              # unins000.exe hands off to a temp copy and exits; wait for the service to disappear.
+              $deadline = (Get-Date).AddSeconds(90)
+              do {
+                Start-Sleep -Seconds 3
+                $svc = Get-Service NovaCleanService -ErrorAction SilentlyContinue
+              } while ($svc -and (Get-Date) -lt $deadline)
+            }
+            $svc = Get-Service NovaCleanService -ErrorAction SilentlyContinue
+            if ($svc) {
+              Stop-Service NovaCleanService -Force -ErrorAction SilentlyContinue
+              sc.exe delete NovaCleanService | Out-Null
+              "Service removed by fallback sc.exe delete."
+            } else {
+              "Service gone (uninstaller removed it)."
+            }
+          } catch {
+            Write-Warning "Smoke cleanup was imperfect: $($_.Exception.Message)"
+          }
+
       - name: Checksums (SHA256SUMS.txt via release-checksum.ps1)
         shell: pwsh
         run: .\src\installer\scripts\release-checksum.ps1 -ArtifactDir build\release
@@ -92,7 +234,7 @@ jobs:
           $tag = "${{ github.ref_name }}"
           $installer = Get-ChildItem build\release\NovaClean-Setup-*.exe | Select-Object -First 1
           if ($null -eq $installer) { throw "Installer exe not found in build\release" }
-          $notes = "NOVA Clean $tag - UNSIGNED development build (no code-signing certificate). Verify downloads with SHA256SUMS.txt. The installer registers the NOVA Clean Service (Automatic start, restart-on-failure recovery) and a per-user logon entry for the desktop app."
+          $notes = "NOVA Clean $tag - UNSIGNED development build (no code-signing certificate). Verify downloads with SHA256SUMS.txt. The installer registers the NOVA Clean Service (Automatic start, restart-on-failure recovery) and a per-user logon entry for the desktop app. This release passed the CI runtime smoke test: the installer was installed on the Windows runner, the service reached Running, the desktop app launched and stayed alive with no crash log, and the installed engine detected the EICAR test file."
           gh release create $tag --title "NOVA Clean $tag" --notes $notes $installer.FullName build\release\SHA256SUMS.txt build\release\UNSIGNED.txt
           if ($LASTEXITCODE -ne 0) {
             gh release upload $tag $installer.FullName build\release\SHA256SUMS.txt build\release\UNSIGNED.txt --clobber
