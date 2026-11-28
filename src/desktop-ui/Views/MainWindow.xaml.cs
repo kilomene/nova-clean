@@ -10,5 +10,6 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         DataContext = new MainViewModel();
+        App.WriteStartupTrace("MainWindow constructed (shell + Dashboard loaded)");
     }
 }
