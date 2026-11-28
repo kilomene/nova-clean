@@ -26,23 +26,39 @@ jobs:
       - name: Build engine (release)
         run: cargo build --manifest-path src/engine/Cargo.toml --release
 
-      - name: Build desktop + service (release)
+      - name: Publish desktop + service (self-contained win-x64)
         run: |
-          dotnet build src/desktop-ui/NovaClean.Desktop.csproj -c Release
-          dotnet build src/windows-service/NovaClean.Service.csproj -c Release
+          dotnet publish src/desktop-ui/NovaClean.Desktop.csproj -c Release -r win-x64 --self-contained true -o build\publish\desktop
+          dotnet publish src/windows-service/NovaClean.Service.csproj -c Release -r win-x64 --self-contained true -o build\publish\service
 
-      - name: Stage installer inputs (build\release)
+      - name: Stage installer payload (build\payload - COMPLETE publish outputs)
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force build\release | Out-Null
-          Copy-Item src\desktop-ui\bin\Release\net8.0-windows\NovaClean.exe build\release\
-          Copy-Item src\desktop-ui\bin\Release\net8.0-windows\NovaClean.Ipc.dll build\release\
-          Copy-Item src\windows-service\bin\Release\net8.0-windows\NovaCleanService.exe build\release\
-          Copy-Item src\engine\target\release\nova-clean-engine.exe build\release\
+          New-Item -ItemType Directory -Force build\payload\engine | Out-Null
+          Copy-Item build\publish\desktop\* build\payload\ -Recurse -Force
+          Copy-Item build\publish\service\* build\payload\ -Recurse -Force
+          Copy-Item src\engine\target\release\nova-clean-engine.exe build\payload\engine\
+
+      - name: Assert installer payload is complete (no partial staging, ever)
+        shell: pwsh
+        run: |
+          $required = @(
+            "NovaClean.exe", "NovaClean.dll", "NovaClean.runtimeconfig.json", "NovaClean.deps.json",
+            "NovaClean.Ipc.dll",
+            "NovaCleanService.exe", "NovaCleanService.dll", "NovaCleanService.runtimeconfig.json", "NovaCleanService.deps.json",
+            "engine\nova-clean-engine.exe"
+          )
+          $missing = $required | Where-Object { -not (Test-Path (Join-Path "build\payload" $_)) }
+          if ($missing) { throw "Installer payload is INCOMPLETE - missing: $($missing -join ', ')" }
+          $files = Get-ChildItem build\payload -Recurse -File
+          $bytes = ($files | Measure-Object Length -Sum).Sum
+          "PAYLOAD: $($files.Count) files, $bytes bytes"
+          if ($files.Count -lt 50) { throw "Installer payload suspiciously small ($($files.Count) files) - refusing to build a broken installer." }
 
       - name: Build installer (Inno Setup)
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force build\release | Out-Null
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
