@@ -1,0 +1,73 @@
+<UserControl x:Class="NovaClean.Desktop.Views.AgentAccessView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="{StaticResource Nova.Background}">
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <StackPanel Margin="{StaticResource Nova.Padding.Page}">
+      <TextBlock Text="Agent Access" Style="{StaticResource Nova.Text.Display}"/>
+      <TextBlock Text="Foundation build. A localhost-only API (127.0.0.1:47821) lets an authorized agent request deep cleans and propose remediation. Remediation executes ONLY with your approval here — the agent can never approve its own plan." Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,6,0,0"/>
+      <Border Style="{StaticResource Nova.Card}" Margin="0,12,0,0" Background="{StaticResource Nova.Red}"
+              Visibility="{Binding IsOffline, Converter={StaticResource BoolToVis}}">
+        <TextBlock Text="{Binding StatusMessage}" Style="{StaticResource Nova.Text.Body}" Foreground="White"/>
+      </Border>
+
+      <Border Style="{StaticResource Nova.Card.Raised}" Margin="0,16,0,0">
+        <StackPanel>
+          <StackPanel Orientation="Horizontal">
+            <Border Style="{StaticResource Nova.GlassTile}"><Grid><Ellipse Fill="{StaticResource Nova.GlassHighlight}" Width="18" Height="9" VerticalAlignment="Top" Margin="0,3,0,0"/><Path Style="{StaticResource Nova.IconGlyph}" Data="{StaticResource Icon.Agent}"/></Grid></Border>
+            <TextBlock Text="Agent Access" Style="{StaticResource Nova.Text.Heading}" Margin="14,0,0,0" VerticalAlignment="Center"/>
+            <ToggleButton Style="{StaticResource Nova.Toggle}" IsChecked="{Binding Enabled}" Margin="16,0,0,0" VerticalAlignment="Center"/>
+          </StackPanel>
+          <TextBlock Text="{Binding ListenerState}" Style="{StaticResource Nova.Text.Body}" Margin="0,14,0,0"/>
+          <TextBlock Text="{Binding TunnelState}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,6,0,0"/>
+          <TextBlock Text="Off by default. The listener does not start until you enable it. Every API request — allowed or denied — is written to the audit log." Style="{StaticResource Nova.Text.Caption}" Margin="0,8,0,0"/>
+        </StackPanel>
+      </Border>
+
+      <Border Style="{StaticResource Nova.Card}" Margin="0,16,0,0">
+        <StackPanel>
+          <TextBlock Text="Approval gate" Style="{StaticResource Nova.Text.Heading}"/>
+          <TextBlock Text="{Binding GateState}" Style="{StaticResource Nova.Text.Body}" Margin="0,10,0,0"/>
+          <TextBlock Text="{Binding PendingPlanSummary}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,6,0,0"/>
+          <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+            <Button Content="Approve plan (once)" Style="{StaticResource Nova.Button.Primary}" Command="{Binding ApproveCommand}" Margin="0,0,8,0"/>
+            <Button Content="Revoke consent" Style="{StaticResource Nova.Button.Secondary}" Command="{Binding RevokeCommand}"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <Border Style="{StaticResource Nova.Card}" Margin="0,16,0,0">
+        <StackPanel>
+          <TextBlock Text="Session / audit log" Style="{StaticResource Nova.Text.Heading}"/>
+          <TextBlock Text="Recent Agent API requests from the service audit log (newest last)." Style="{StaticResource Nova.Text.Caption}" Margin="0,6,0,0"/>
+          <ItemsControl ItemsSource="{Binding AuditEntries}" Margin="0,10,0,0">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                  <TextBlock Text="{Binding AtUtc}" Style="{StaticResource Nova.Text.Mono}"/>
+                  <TextBlock Text="{Binding Outcome}" Style="{StaticResource Nova.Text.Mono}" Margin="10,0,0,0"/>
+                  <TextBlock Text="{Binding Method}" Style="{StaticResource Nova.Text.Mono}" Margin="10,0,0,0"/>
+                  <TextBlock Text="{Binding Path}" Style="{StaticResource Nova.Text.Mono}" Margin="10,0,0,0"/>
+                  <TextBlock Text="{Binding Detail}" Style="{StaticResource Nova.Text.Caption}" Margin="10,0,0,0"/>
+                </StackPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+
+      <Border Style="{StaticResource Nova.Card}" Margin="0,16,0,0">
+        <StackPanel>
+          <TextBlock Text="Owner controls" Style="{StaticResource Nova.Text.Heading}"/>
+          <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+            <Button Content="Rotate API token" Style="{StaticResource Nova.Button.Secondary}" Command="{Binding RotateTokenCommand}" Margin="0,0,8,0"/>
+            <Button Content="Kill switch" Style="{StaticResource Nova.Button.Danger}" Command="{Binding KillSwitchCommand}" Margin="0,0,8,0"/>
+            <Button Content="Refresh" Style="{StaticResource Nova.Button.Ghost}" Command="{Binding RefreshCommand}"/>
+          </StackPanel>
+          <TextBlock Text="Kill switch: clears any plan and consent, stops the listener, and disables Agent Access until you re-enable it here. Token rotation invalidates the old token immediately; the new token lives only in the service data directory." Style="{StaticResource Nova.Text.Caption}" Margin="0,10,0,0"/>
+        </StackPanel>
+      </Border>
+      <TextBlock Text="{Binding StatusMessage}" Style="{StaticResource Nova.Text.Caption}" Margin="0,14,0,0"/>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>
