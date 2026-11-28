@@ -337,30 +337,7 @@ public sealed class IpcServer
         return _core.Log.List(since, type);
     }
 
-    private UpdatesCheckResult HandleUpdatesCheck()
-    {
-        // Honest default: this build has no signed update source configured, and
-        // signed-manifest verification belongs to the Rust updater. The service
-        // never downloads or applies anything here.
-        string? source = Environment.GetEnvironmentVariable("NOVACLEAN_UPDATE_MANIFEST_URL");
-        if (string.IsNullOrWhiteSpace(source))
-        {
-            return new UpdatesCheckResult
-            {
-                State = "not-configured",
-                Message = "No update source is configured for this build. No check was performed and nothing was downloaded.",
-                CurrentDefinitionsVersion = _core.Engine.DefinitionsVersion,
-                CurrentEngineVersion = _core.Engine.Version
-            };
-        }
-        return new UpdatesCheckResult
-        {
-            State = "check-failed",
-            Message = "An update source URL is configured, but signed-manifest verification (Rust updater) is not wired into the service yet. No update was downloaded or applied.",
-            CurrentDefinitionsVersion = _core.Engine.DefinitionsVersion,
-            CurrentEngineVersion = _core.Engine.Version
-        };
-    }
+    private UpdatesCheckResult HandleUpdatesCheck() => _core.CheckUpdates();
 
     // ---- Phase 9 owner controls. Reachable ONLY on this ACL'd named pipe. ----
 
