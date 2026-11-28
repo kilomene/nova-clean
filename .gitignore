@@ -1,0 +1,27 @@
+# Rust
+target/
+Cargo.lock.orig
+# .NET
+bin/
+obj/
+*.user
+.vs/
+# Installer output
+out/
+dist/
+*.msi
+*.exe
+!scripts/*.exe
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+*.swp
+# Local icon design working folder — NOT shipped. The official app icon
+# (badge variant) lives in src/desktop-ui/Assets/; see docs/UI_KIT.md.
+/icon/
+# Secrets — never commit keys or credentials
+*.pem
+*.key
+*.pfx
+.env
