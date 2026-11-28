@@ -24,10 +24,42 @@ Honest capability notes
   minifilter and cannot block file writes before they happen.
 - The ransomware guard is user-mode behavioural observation: it reports
   suspicious rename/write bursts; it cannot stop them mid-write.
-- Agent Access (Settings in the app) is OFF by default. When enabled it
-  listens on 127.0.0.1 only (this machine). No tunnel is configured in
-  this foundation build. Agent-proposed remediation runs only after you
-  approve the exact plan in the app, once.
+- Agent Access (in the app) is OFF by default. When enabled it listens on
+  127.0.0.1 only (this machine). Agent-proposed remediation runs only
+  after you approve the exact plan in the app, once.
+- Protection is always-on in the background: real-time monitoring and the
+  behaviour guard run inside the Windows service, whether or not the app
+  window is open. Closing the app never stops protection.
+
+Auto-start
+----------
+- The NOVA Clean Service is registered Automatic (starts with Windows,
+  not delayed) with restart-on-failure recovery actions.
+- The desktop app opens automatically at user logon (per-user Run entry;
+  remove it in Task Manager > Startup if you ever want it gone).
+- Optional, in Settings: "Boot quick-scan" runs one quick scan each time
+  the service starts.
+
+Agent Access tunnel (optional, off by default)
+----------------------------------------------
+The Agent Access screen has a tunnel toggle for win-agt.novamail.store.
+Turning it on makes the service supervise a locally installed cloudflared
+process that forwards that hostname to the localhost Agent API. Setup is
+a one-time owner job — NOVA Clean never creates Cloudflare resources:
+  1. Install cloudflared (Cloudflare's free tool) and place
+     cloudflared.exe in the app folder's cloudflared\ subfolder.
+  2. In YOUR Cloudflare account: cloudflared tunnel create, and a DNS
+     record for win-agt.novamail.store pointing at the tunnel.
+  3. Put config.yml (ingress: win-agt.novamail.store ->
+     http://127.0.0.1:47821) and the tunnel credentials file in
+     %ProgramData%\NovaClean\tunnel\ (the installer creates the folder).
+  4. Enable Agent Access, then the tunnel toggle. The app shows the real
+     tunnel state; if cloudflared or the config is missing it says
+     "not-configured" and tells you exactly what is missing.
+Pairing: an agent pairs by presenting the per-install token (service
+data folder, agent-token.txt) once to the API and receiving a 24-hour
+session token. Rotation, the kill switch, or stopping the listener
+revokes all sessions immediately.
 
 Data locations
 --------------
