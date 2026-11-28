@@ -5,12 +5,10 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using NovaClean.Desktop.ViewModels;
 using NovaClean.Desktop.Views;
 using NovaClean.Ipc;
-using DrawingBitmap = System.Drawing.Bitmap;
-using DrawingGraphics = System.Drawing.Graphics;
-using DrawingSize = System.Drawing.Size;
 
 namespace NovaClean.Desktop;
 
@@ -35,8 +33,11 @@ namespace NovaClean.Desktop;
 ///      user-mode monitor actually watches must be quarantined by the
 ///      monitor itself — the Quarantine screen then shows a real item.
 ///   6. A full-window screenshot of every screen (PrintWindow with
-///      PW_RENDERFULLCONTENT, CopyFromScreen fallback), each verified
-///      non-blank by pixel variance — the owner's design-review evidence.
+///      PW_RENDERFULLCONTENT into a GDI bitmap via raw user32/gdi32
+///      P/Invoke — deliberately no System.Drawing, which a WPF-only
+///      project does not reference — with a screen BitBlt fallback),
+///      each verified non-blank by pixel variance — the owner's
+///      design-review evidence.
 ///
 /// Everything is reported as structured JSON (default:
 /// %ProgramData%\NovaClean\logs\smoke-result.json). Exit code 0 only when
@@ -440,9 +441,42 @@ public static class SmokeTest
     }
 
     // ---------------- screenshot capture ----------------
+    // Raw GDI: PrintWindow renders the window into a compatible bitmap,
+    // GetDIBits reads the pixels back for the blank-shot variance check,
+    // and WPF's own PngBitmapEncoder writes the PNG. No System.Drawing:
+    // a UseWPF-only project does not reference System.Drawing.Common
+    // (that was CS1069 in the first v0.1.2 CI attempt).
 
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BITMAPINFOHEADER
+    {
+        public uint biSize;
+        public int biWidth;
+        public int biHeight;
+        public ushort biPlanes;
+        public ushort biBitCount;
+        public uint biCompression;
+        public uint biSizeImage;
+        public int biXPelsPerMeter;
+        public int biYPelsPerMeter;
+        public uint biClrUsed;
+        public uint biClrImportant;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BITMAPINFO
+    {
+        public BITMAPINFOHEADER bmiHeader;
+        public uint bmiColors0;
+    }
+
+    private const uint PwRenderFullContent = 2;
+    private const int Srccopy = 0x00CC0020;
+    private const int CaptureBlt = 0x40000000;
+    private const uint DibRgbColors = 0;
 
     [DllImport("user32.dll")]
     private static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
@@ -450,37 +484,78 @@ public static class SmokeTest
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetDC(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern int ReleaseDC(IntPtr hwnd, IntPtr hdc);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateCompatibleBitmap(IntPtr hdc, int width, int height);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr SelectObject(IntPtr hdc, IntPtr obj);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr obj);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool BitBlt(IntPtr hdcDest, int x, int y, int width, int height,
+        IntPtr hdcSrc, int xSrc, int ySrc, int rop);
+
+    [DllImport("gdi32.dll")]
+    private static extern int GetDIBits(IntPtr hdc, IntPtr hbmp, uint startScan, uint scanLines,
+        byte[] bits, ref BITMAPINFO info, uint colorUse);
+
     private static ShotResult CaptureWindow(Window window, string screen, string path)
     {
         var shot = new ShotResult { Screen = screen, File = Path.GetFileName(path) };
+        IntPtr hdcScreen = IntPtr.Zero, hdcMem = IntPtr.Zero, hBmp = IntPtr.Zero, hOld = IntPtr.Zero;
         try
         {
             var hwnd = new WindowInteropHelper(window).Handle;
             GetWindowRect(hwnd, out RECT r);
             int w = Math.Max(1, r.Right - r.Left);
             int h = Math.Max(1, r.Bottom - r.Top);
-            using (var bmp = new DrawingBitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+
+            hdcScreen = GetDC(IntPtr.Zero);
+            hdcMem = CreateCompatibleDC(hdcScreen);
+            hBmp = CreateCompatibleBitmap(hdcScreen, w, h);
+            if (hdcMem == IntPtr.Zero || hBmp == IntPtr.Zero)
+                throw new InvalidOperationException("GDI bitmap creation failed.");
+            hOld = SelectObject(hdcMem, hBmp);
+
+            bool ok = PrintWindow(hwnd, hdcMem, PwRenderFullContent);
+            shot.Method = ok ? "PrintWindow" : "PrintWindow(false)";
+
+            byte[] pixels = ReadPixels(hdcMem, hBmp, w, h);
+            int distinct = CountDistinctColors(pixels, w, h);
+            if (distinct < 24)
             {
-                using (var g = DrawingGraphics.FromImage(bmp))
-                {
-                    IntPtr hdc = g.GetHdc();
-                    bool ok = PrintWindow(hwnd, hdc, 2); // PW_RENDERFULLCONTENT
-                    g.ReleaseHdc(hdc);
-                    shot.Method = ok ? "PrintWindow" : "PrintWindow(false)";
-                }
-                int distinct = CountDistinctColors(bmp);
-                if (distinct < 24)
-                {
-                    using (var g = DrawingGraphics.FromImage(bmp))
-                        g.CopyFromScreen(r.Left, r.Top, 0, 0, new DrawingSize(w, h));
-                    distinct = CountDistinctColors(bmp);
-                    shot.Method += "+CopyFromScreen";
-                }
-                string? dir = Path.GetDirectoryName(path);
-                if (dir != null) Directory.CreateDirectory(dir);
-                bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
-                shot.DistinctColors = distinct;
+                // Fallback: blit what the screen actually shows at the
+                // window's position (the CopyFromScreen equivalent).
+                BitBlt(hdcMem, 0, 0, w, h, hdcScreen, r.Left, r.Top, Srccopy | CaptureBlt);
+                pixels = ReadPixels(hdcMem, hBmp, w, h);
+                distinct = CountDistinctColors(pixels, w, h);
+                shot.Method += "+BitBlt(screen)";
             }
+            shot.DistinctColors = distinct;
+
+            string? dir = Path.GetDirectoryName(path);
+            if (dir != null) Directory.CreateDirectory(dir);
+            var source = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, pixels, w * 4);
+            source.Freeze();
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(source));
+            using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write))
+                encoder.Save(fs);
+
             shot.Bytes = new FileInfo(path).Length;
             shot.Ok = shot.Bytes > 10000 && shot.DistinctColors >= 24;
         }
@@ -489,15 +564,43 @@ public static class SmokeTest
             shot.Method = "error: " + ex.GetType().Name + ": " + ex.Message;
             shot.Ok = false;
         }
+        finally
+        {
+            if (hOld != IntPtr.Zero && hdcMem != IntPtr.Zero) SelectObject(hdcMem, hOld);
+            if (hBmp != IntPtr.Zero) DeleteObject(hBmp);
+            if (hdcMem != IntPtr.Zero) DeleteDC(hdcMem);
+            if (hdcScreen != IntPtr.Zero) ReleaseDC(IntPtr.Zero, hdcScreen);
+        }
         return shot;
     }
 
-    private static int CountDistinctColors(DrawingBitmap bmp)
+    private static byte[] ReadPixels(IntPtr hdc, IntPtr hBmp, int w, int h)
+    {
+        var info = new BITMAPINFO
+        {
+            bmiHeader = new BITMAPINFOHEADER
+            {
+                biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
+                biWidth = w,
+                biHeight = -h, // negative = top-down rows
+                biPlanes = 1,
+                biBitCount = 32,
+                biCompression = 0 // BI_RGB
+            }
+        };
+        var pixels = new byte[w * h * 4];
+        int lines = GetDIBits(hdc, hBmp, 0, (uint)h, pixels, ref info, DibRgbColors);
+        if (lines != h)
+            throw new InvalidOperationException("GetDIBits returned " + lines + " of " + h + " scan lines.");
+        return pixels;
+    }
+
+    private static int CountDistinctColors(byte[] pixels, int w, int h)
     {
         var set = new HashSet<int>();
-        for (int y = 0; y < bmp.Height; y += 8)
-            for (int x = 0; x < bmp.Width; x += 8)
-                set.Add(bmp.GetPixel(x, y).ToArgb());
+        for (int y = 0; y < h; y += 8)
+            for (int x = 0; x < w; x += 8)
+                set.Add(BitConverter.ToInt32(pixels, (y * w + x) * 4));
         return set.Count;
     }
 }
