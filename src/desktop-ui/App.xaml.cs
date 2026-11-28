@@ -30,10 +30,39 @@ public partial class App : Application
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
     }
 
+    public App()
+    {
+        InitializeComponent();
+        // Registered in the constructor, not OnStartup: StartupUri window
+        // construction happens around the Startup event, and a dispatcher
+        // exception raised while the first window is being built must land
+        // here (log + dialog), not in a bare process death.
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
+        WriteStartupTrace("app constructed; dispatcher handler registered");
+    }
+
     protected override void OnStartup(StartupEventArgs e)
     {
-        DispatcherUnhandledException += OnDispatcherUnhandledException;
         base.OnStartup(e);
+        WriteStartupTrace("OnStartup completed (StartupUri window requested)");
+    }
+
+    /// <summary>Startup breadcrumb log: %ProgramData%\NovaClean\logs\ui-startup.log.</summary>
+    public static string StartupTracePath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+        "NovaClean", "logs", "ui-startup.log");
+
+    /// <summary>Appends one timestamped startup breadcrumb. Never throws.</summary>
+    public static void WriteStartupTrace(string stage)
+    {
+        try
+        {
+            string? dir = Path.GetDirectoryName(StartupTracePath);
+            if (dir != null) Directory.CreateDirectory(dir);
+            File.AppendAllText(StartupTracePath,
+                DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss zzz") + " " + stage + "\n");
+        }
+        catch (Exception) { /* breadcrumbs must never take the app down */ }
     }
 
     private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
