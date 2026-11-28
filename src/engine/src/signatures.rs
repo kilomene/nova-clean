@@ -2,20 +2,51 @@
 //! Rules carry name, category, severity and optional expiry (unix day) so a
 //! stale rule can be retired instead of silently causing false positives.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Severity { Critical, High, Medium, Low }
+pub enum Severity {
+    Critical,
+    High,
+    Medium,
+    Low,
+}
 #[derive(Debug, Clone)]
-pub struct PatternRule { pub id: &'static str, pub threat_name: &'static str, pub category: &'static str, pub severity: Severity, pub pattern: &'static [u8], pub expires_unix_day: Option<u64> }
+pub struct PatternRule {
+    pub id: &'static str,
+    pub threat_name: &'static str,
+    pub category: &'static str,
+    pub severity: Severity,
+    pub pattern: &'static [u8],
+    pub expires_unix_day: Option<u64>,
+}
 #[derive(Debug, Clone)]
-pub struct HashRule { pub threat_name: &'static str, pub category: &'static str, pub severity: Severity, pub sha256_hex: &'static str }
+pub struct HashRule {
+    pub threat_name: &'static str,
+    pub category: &'static str,
+    pub severity: Severity,
+    pub sha256_hex: &'static str,
+}
 /// The EICAR antivirus test string — a harmless, industry-standard test
 /// artifact (not malware). Detecting it proves the pipeline end-to-end.
-pub const EICAR_PATTERN: &[u8] = br#"X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"#;
-pub fn builtin_pattern_rules() -> Vec<PatternRule> { vec![PatternRule{ id:"TEST.EICAR.001", threat_name:"EICAR-Test-File", category:"Test", severity:Severity::High, pattern:EICAR_PATTERN, expires_unix_day:None }] }
+pub const EICAR_PATTERN: &[u8] =
+    br#"X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"#;
+pub fn builtin_pattern_rules() -> Vec<PatternRule> {
+    vec![PatternRule {
+        id: "TEST.EICAR.001",
+        threat_name: "EICAR-Test-File",
+        category: "Test",
+        severity: Severity::High,
+        pattern: EICAR_PATTERN,
+        expires_unix_day: None,
+    }]
+}
 /// Known-bad hashes ship in versioned signature files, not hard-coded here;
 /// this empty default is intentional — see signatures/README.md.
-pub fn builtin_hash_rules() -> Vec<HashRule> { Vec::new() }
+pub fn builtin_hash_rules() -> Vec<HashRule> {
+    Vec::new()
+}
 pub fn find_pattern(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() || haystack.len() < needle.len() { return None; }
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
@@ -72,7 +103,10 @@ impl SignatureDb {
     /// Built-in rules only (EICAR test pattern). Real deployments load the
     /// versioned database file with `load`.
     pub fn builtin() -> Self {
-        let mut db = SignatureDb { version: "builtin".into(), ..Default::default() };
+        let mut db = SignatureDb {
+            version: "builtin".into(),
+            ..Default::default()
+        };
         for r in builtin_pattern_rules() {
             db.pattern_rules.push(PatternRuleOwned {
                 id: r.id.into(),
@@ -112,7 +146,10 @@ impl SignatureDb {
                 "hash" => {
                     let f: Vec<&str> = rest.split_whitespace().collect();
                     if f.len() < 4 {
-                        fail(&mut errors, "hash rule needs hash, severity, category, name");
+                        fail(
+                            &mut errors,
+                            "hash rule needs hash, severity, category, name",
+                        );
                         continue;
                     }
                     let sev = match Severity::parse(f[1]) {
@@ -136,7 +173,10 @@ impl SignatureDb {
                 "pattern" => {
                     let f: Vec<&str> = rest.split_whitespace().collect();
                     if f.len() < 6 {
-                        fail(&mut errors, "pattern rule needs id, severity, expiry, category, name, hex:pattern");
+                        fail(
+                            &mut errors,
+                            "pattern rule needs id, severity, expiry, category, name, hex:pattern",
+                        );
                         continue;
                     }
                     let sev = match Severity::parse(f[1]) {
@@ -196,7 +236,9 @@ impl SignatureDb {
     }
     pub fn match_pattern(&self, bytes: &[u8], today_unix_day: u64) -> Option<&PatternRuleOwned> {
         self.pattern_rules.iter().find(|r| {
-            r.expires_unix_day.map(|d| today_unix_day <= d).unwrap_or(true)
+            r.expires_unix_day
+                .map(|d| today_unix_day <= d)
+                .unwrap_or(true)
                 && find_pattern(bytes, &r.pattern).is_some()
         })
     }
@@ -219,10 +261,15 @@ pattern EXP.001 low 10 Test Expired hex:585858
         assert_eq!(db.version, "2026.11.28");
         assert_eq!(db.hash_rules.len(), 1);
         assert_eq!(db.pattern_rules.len(), 2);
-        assert!(db.match_hash("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad").is_some());
+        assert!(db
+            .match_hash("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+            .is_some());
         assert!(db.match_pattern(b"xxABCDyy", 0).is_some());
         // Expired rule (day 10) does not match on day 11.
-        let only_expired = SignatureDb { pattern_rules: vec![db.pattern_rules[1].clone()], ..Default::default() };
+        let only_expired = SignatureDb {
+            pattern_rules: vec![db.pattern_rules[1].clone()],
+            ..Default::default()
+        };
         assert!(only_expired.match_pattern(b"XXX", 11).is_none());
         assert!(only_expired.match_pattern(b"XXX", 10).is_some());
     }
@@ -233,8 +280,17 @@ pattern EXP.001 low 10 Test Expired hex:585858
         assert_eq!(errors.len(), 2);
     }
 }
-#[cfg(test)] mod tests {
+#[cfg(test)]
+mod tests {
     use super::*;
-    #[test] fn finds_eicar() { let mut v=b"prefix ".to_vec(); v.extend_from_slice(EICAR_PATTERN); assert!(find_pattern(&v, EICAR_PATTERN).is_some()); }
-    #[test] fn no_false_positive_on_clean_text() { assert!(find_pattern(b"a perfectly ordinary file", EICAR_PATTERN).is_none()); }
+    #[test]
+    fn finds_eicar() {
+        let mut v = b"prefix ".to_vec();
+        v.extend_from_slice(EICAR_PATTERN);
+        assert!(find_pattern(&v, EICAR_PATTERN).is_some());
+    }
+    #[test]
+    fn no_false_positive_on_clean_text() {
+        assert!(find_pattern(b"a perfectly ordinary file", EICAR_PATTERN).is_none());
+    }
 }
