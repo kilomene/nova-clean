@@ -9,7 +9,8 @@
       <RowDefinition Height="*"/>
     </Grid.RowDefinitions>
     <StackPanel Grid.Row="0" Orientation="Horizontal">
-      <TextBlock Text="Quarantine" Style="{StaticResource Nova.Text.Display}" VerticalAlignment="Center"/>
+      <Image Style="{StaticResource Nova.Icon.Header}" Source="pack://application:,,,/Assets/icons/icon-quarantine.png"/>
+      <TextBlock Text="Quarantine" Style="{StaticResource Nova.Text.Display}" VerticalAlignment="Center" Margin="12,0,0,0"/>
       <Button Content="Refresh" Style="{StaticResource Nova.Button.Secondary}" Command="{Binding RefreshCommand}" Margin="16,0,0,0"/>
     </StackPanel>
     <StackPanel Grid.Row="1">
