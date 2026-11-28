@@ -78,6 +78,9 @@ Error codes: `unknown_command`, `invalid_request`, `message_too_large`,
 | `cloudReputation` | bool | Recorded preference; the service itself performs no cloud lookup |
 | `exclusions` | string[] | Max 100 paths excluded from monitor/scheduled handling |
 | `agentAccessEnabled` | bool | Phase 9: localhost Agent API runs only when true (default **false**). Setting it true also clears a previously engaged kill switch — the owner's Settings action is the only way back. |
+| `bootScanEnabled` | bool | Run one quick scan when the service starts (default **false**). |
+| `agentTunnelEnabled` | bool | Phase 9 tunnel: service supervises cloudflared only when true AND Agent Access is on (default **false**). |
+| `agentTunnelHostname` | string | Public tunnel hostname (default `win-agt.novamail.store`). Plain hostname only — scheme/path rejected. DNS is an install-time owner action; the app never creates it. |
 
 ## Security model
 
