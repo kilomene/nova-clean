@@ -1,0 +1,84 @@
+namespace NovaClean.Ipc;
+
+/// <summary>
+/// Wire constants for the NOVA Clean service IPC protocol, version 1.
+/// Full specification: docs/IPC_PROTOCOL.md. Any change here MUST update that document.
+/// </summary>
+public static class Protocol
+{
+    /// <summary>Named pipe name (without the \\.\pipe\ prefix).</summary>
+    public const string PipeName = "NovaClean.Service.v1";
+
+    /// <summary>Protocol version reported in health responses.</summary>
+    public const int Version = 1;
+
+    /// <summary>Maximum framed message size: 64 KiB of UTF-8 JSON payload. Larger frames are rejected.</summary>
+    public const int MaxMessageBytes = 64 * 1024;
+
+    /// <summary>Framing: 4-byte little-endian unsigned length prefix, then that many bytes of UTF-8 JSON.</summary>
+    public const int LengthPrefixBytes = 4;
+
+    /// <summary>Maximum number of events returned by one events.list call.</summary>
+    public const int MaxEventsPerCall = 100;
+
+    /// <summary>Maximum number of custom scan paths accepted by scan.start.</summary>
+    public const int MaxCustomPaths = 32;
+
+    // Fixed command set. There is deliberately no generic/exec command and no
+    // command that takes an arbitrary filesystem path for read/write/delete.
+    public const string CmdHealth = "health";
+    public const string CmdScanStart = "scan.start";
+    public const string CmdScanCancel = "scan.cancel";
+    public const string CmdScanStatus = "scan.status";
+    public const string CmdQuarantineList = "quarantine.list";
+    public const string CmdQuarantineRestore = "quarantine.restore";
+    public const string CmdQuarantineDelete = "quarantine.delete";
+    public const string CmdSettingsGet = "settings.get";
+    public const string CmdSettingsSet = "settings.set";
+    public const string CmdEventsList = "events.list";
+    public const string CmdUpdatesCheck = "updates.check";
+    // Phase 9 — Agent Access owner controls. These exist ONLY on the named pipe
+    // (the owner's local UI). The localhost Agent API can never invoke them:
+    // consent, the kill switch and token rotation are physically UI-side actions.
+    public const string CmdAgentConsent = "agent.consent";
+    public const string CmdAgentKillSwitch = "agent.killswitch";
+    public const string CmdAgentRotateToken = "agent.rotateToken";
+    public const string CmdAgentAudit = "agent.audit";
+    public const string CmdAgentStatus = "agent.status";
+
+    /// <summary>Every command the server will ever dispatch. Anything else is an error.</summary>
+    public static readonly string[] AllCommands =
+    {
+        CmdHealth, CmdScanStart, CmdScanCancel, CmdScanStatus,
+        CmdQuarantineList, CmdQuarantineRestore, CmdQuarantineDelete,
+        CmdSettingsGet, CmdSettingsSet, CmdEventsList, CmdUpdatesCheck,
+        CmdAgentConsent, CmdAgentKillSwitch, CmdAgentRotateToken, CmdAgentAudit, CmdAgentStatus
+    };
+
+    /// <summary>
+    /// The ONLY keys settings.set may write. Any other key in a settings.set
+    /// payload rejects the whole request. Keep in sync with docs/IPC_PROTOCOL.md.
+    /// </summary>
+    public static readonly string[] SettingsAllowList =
+    {
+        "realTimeProtection",   // bool   - user-mode FileSystemWatcher monitoring on/off
+        "scheduledScanEnabled", // bool
+        "scheduledScanTime",    // string - "HH:mm" 24-hour local time
+        "cloudReputation",       // bool   - recorded preference; no cloud lookup is performed by the service itself
+        "exclusions",           // string[] - paths excluded from scheduled/monitor event handling
+        "agentAccessEnabled"    // bool   - Phase 9: localhost Agent API listener runs only when true (default false)
+    };
+}
+
+/// <summary>Stable error codes returned in <see cref="IpcResponse.ErrorCode"/>.</summary>
+public static class ErrorCodes
+{
+    public const string UnknownCommand = "unknown_command";
+    public const string InvalidRequest = "invalid_request";
+    public const string MessageTooLarge = "message_too_large";
+    public const string InvalidField = "invalid_field";
+    public const string NotFound = "not_found";
+    public const string Conflict = "conflict";
+    public const string EngineUnavailable = "engine_unavailable";
+    public const string Internal = "internal_error";
+}
