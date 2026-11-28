@@ -37,10 +37,12 @@ fn longest_b64_run(text: &str) -> usize {
 pub fn analyse_script(bytes: &[u8], _file_name: &str) -> Vec<Finding> {
     // Scripts may be UTF-16 (common for .ps1 droppers); decode lossily both ways.
     let utf8 = String::from_utf8_lossy(bytes).into_owned();
-    let utf16: String = if bytes.len() >= 2 && bytes.len() % 2 == 0 {
+    let utf16: String = if bytes.len() >= 2 && bytes.len().is_multiple_of(2) {
         let units: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
             .collect();
         String::from_utf16_lossy(&units)
     } else {
@@ -69,7 +71,10 @@ fn analyse_text(text: &str) -> Vec<Finding> {
     let mut out: Vec<Finding> = Vec::new();
     let mut add = |cond: bool, name: &str, pts: u32| {
         if cond {
-            out.push(Finding { indicator: name.into(), points: pts });
+            out.push(Finding {
+                indicator: name.into(),
+                points: pts,
+            });
         }
     };
     add(
@@ -77,31 +82,52 @@ fn analyse_text(text: &str) -> Vec<Finding> {
         "powershell_encoded_command_flag",
         25,
     );
-    add(longest_b64_run(t) >= 200, "long_base64_blob_possible_encoded_payload", 20);
+    add(
+        longest_b64_run(t) >= 200,
+        "long_base64_blob_possible_encoded_payload",
+        20,
+    );
     add(
         contains_ci(t, "invoke-expression") || contains_ci(t, "iex ") || contains_ci(t, "iex("),
         "dynamic_code_execution_iex",
         25,
     );
     add(
-        contains_ci(t, "downloadstring") || contains_ci(t, "downloaddata") || contains_ci(t, "net.webclient"),
+        contains_ci(t, "downloadstring")
+            || contains_ci(t, "downloaddata")
+            || contains_ci(t, "net.webclient"),
         "download_cradle_webclient",
         30,
     );
     add(
-        contains_ci(t, "invoke-webrequest") && (contains_ci(t, "| iex") || contains_ci(t, "|iex") || contains_ci(t, "invoke-expression")),
+        contains_ci(t, "invoke-webrequest")
+            && (contains_ci(t, "| iex")
+                || contains_ci(t, "|iex")
+                || contains_ci(t, "invoke-expression")),
         "download_cradle_piped_to_iex",
         35,
     );
-    add(contains_ci(t, "start-bitstransfer") || contains_ci(t, "bitsadmin"), "bitsadmin_transfer", 15);
-    add(contains_ci(t, "certutil") && (contains_ci(t, "-urlcache") || contains_ci(t, "-decode")), "certutil_download_or_decode", 20);
     add(
-        contains_ci(t, "-windowstyle hidden") || contains_ci(t, "-w hidden") || contains_ci(t, "windowstyle,hidden"),
+        contains_ci(t, "start-bitstransfer") || contains_ci(t, "bitsadmin"),
+        "bitsadmin_transfer",
+        15,
+    );
+    add(
+        contains_ci(t, "certutil") && (contains_ci(t, "-urlcache") || contains_ci(t, "-decode")),
+        "certutil_download_or_decode",
+        20,
+    );
+    add(
+        contains_ci(t, "-windowstyle hidden")
+            || contains_ci(t, "-w hidden")
+            || contains_ci(t, "windowstyle,hidden"),
         "hidden_window_execution",
         15,
     );
     add(
-        contains_ci(t, "-executionpolicy bypass") || contains_ci(t, "-exec bypass") || contains_ci(t, "-ep bypass"),
+        contains_ci(t, "-executionpolicy bypass")
+            || contains_ci(t, "-exec bypass")
+            || contains_ci(t, "-ep bypass"),
         "execution_policy_bypass",
         15,
     );
@@ -110,7 +136,11 @@ fn analyse_text(text: &str) -> Vec<Finding> {
         "persistence_registry_run_key",
         25,
     );
-    add(contains_ci(t, "schtasks") && contains_ci(t, "/create"), "persistence_scheduled_task_creation", 20);
+    add(
+        contains_ci(t, "schtasks") && contains_ci(t, "/create"),
+        "persistence_scheduled_task_creation",
+        20,
+    );
     add(
         contains_ci(t, "wmic") && contains_ci(t, "process call create"),
         "wmi_process_creation",
@@ -183,7 +213,10 @@ mod tests {
     }
     #[test]
     fn benign_script_scores_nothing() {
-        let f = analyse_script(b"Write-Host 'backup starting'\nCopy-Item a.txt b.txt", "backup.ps1");
+        let f = analyse_script(
+            b"Write-Host 'backup starting'\nCopy-Item a.txt b.txt",
+            "backup.ps1",
+        );
         assert!(f.is_empty(), "unexpected findings: {:?}", names(&f));
     }
     #[test]
