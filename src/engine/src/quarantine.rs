@@ -7,6 +7,7 @@
 //!   * an HMAC-SHA256 integrity tag over the record, keyed by a per-install
 //!     key file — tampering with a record or a stored file is detected on
 //!     every list/restore (integrity is re-verified, never assumed)
+//!
 //! Operations are journaled (BEGIN/COMMIT) and write-then-rename atomic, and
 //! `recover()` reconciles interrupted operations at startup. Restore requires
 //! integrity verification and an explicit call; it never overwrites an
@@ -171,7 +172,8 @@ fn load_or_create_key(dir: &Path) -> QResult<Vec<u8>> {
         }
     }
     if seed.len() < 32 {
-        let mut material = format!("nc-key-{}-{}-{:?}", now_nanos(), std::process::id(), dir).into_bytes();
+        let mut material =
+            format!("nc-key-{}-{}-{:?}", now_nanos(), std::process::id(), dir).into_bytes();
         let digest = Sha256::digest(&material);
         material.extend_from_slice(&digest);
         seed = material;
@@ -218,7 +220,10 @@ impl QuarantineStore {
         std::fs::create_dir_all(&files)?;
         set_restrictive(&files, true);
         let key = load_or_create_key(dir)?;
-        let store = Self { dir: dir.to_path_buf(), key };
+        let store = Self {
+            dir: dir.to_path_buf(),
+            key,
+        };
         store.recover()?;
         Ok(store)
     }
@@ -234,7 +239,10 @@ impl QuarantineStore {
     }
     fn journal(&self, line: &str) -> QResult<()> {
         use std::io::Write;
-        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(self.journal_path())?;
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.journal_path())?;
         writeln!(f, "{line}")?;
         f.sync_all()?;
         Ok(())
@@ -336,9 +344,19 @@ impl QuarantineStore {
             let mut candidate;
             let mut salt = 0u64;
             loop {
-                let seed = format!("{}|{}|{}|{}", source.display(), now_nanos(), bytes.len(), salt);
+                let seed = format!(
+                    "{}|{}|{}|{}",
+                    source.display(),
+                    now_nanos(),
+                    bytes.len(),
+                    salt
+                );
                 candidate = sha256_hex(seed.as_bytes())[..16].to_string();
-                if !self.records_dir().join(format!("{candidate}.json")).exists() {
+                if !self
+                    .records_dir()
+                    .join(format!("{candidate}.json"))
+                    .exists()
+                {
                     break;
                 }
                 salt += 1;
@@ -387,7 +405,7 @@ impl QuarantineStore {
                 }
             }
         }
-        out.sort_by(|a, b| a.0.quarantined_unix.cmp(&b.0.quarantined_unix));
+        out.sort_by_key(|x| x.0.quarantined_unix);
         Ok(out)
     }
 
@@ -403,11 +421,15 @@ impl QuarantineStore {
         let stored = std::fs::read(self.files_dir().join(&record.stored_name))?;
         let original = transform(&stored, &record.sha256_original);
         if sha256_hex(&original) != record.sha256_original {
-            return Err(QuarantineError::IntegrityFailed(Integrity::StoredFileTampered));
+            return Err(QuarantineError::IntegrityFailed(
+                Integrity::StoredFileTampered,
+            ));
         }
         let dest = PathBuf::from(&record.original_path);
         if dest.exists() && !overwrite {
-            return Err(QuarantineError::DestinationExists(record.original_path.clone()));
+            return Err(QuarantineError::DestinationExists(
+                record.original_path.clone(),
+            ));
         }
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent)?;
@@ -501,14 +523,19 @@ mod tests {
         let store = QuarantineStore::open(&base.join("q")).unwrap();
         let victim = base.join("evil.exe");
         std::fs::write(&victim, b"MZ fake malware bytes 123").unwrap();
-        let rec = store.quarantine_file(&victim, "Trojan.Test", "sha256-hash").unwrap();
+        let rec = store
+            .quarantine_file(&victim, "Trojan.Test", "sha256-hash")
+            .unwrap();
         assert!(!victim.exists(), "original must be moved");
         // Stored bytes must not equal the original (transformed).
         let stored = std::fs::read(base.join("q/files").join(&rec.stored_name)).unwrap();
         assert_ne!(stored, b"MZ fake malware bytes 123");
         assert_eq!(store.verify(&rec), Integrity::Ok);
         let restored = store.restore(&rec.id, false).unwrap();
-        assert_eq!(std::fs::read(&restored).unwrap(), b"MZ fake malware bytes 123");
+        assert_eq!(
+            std::fs::read(&restored).unwrap(),
+            b"MZ fake malware bytes 123"
+        );
         assert!(store.list().unwrap().is_empty());
         std::fs::remove_dir_all(&base).ok();
     }
@@ -528,7 +555,9 @@ mod tests {
         assert_eq!(listed[0].1, Integrity::StoredFileTampered);
         assert!(matches!(
             store.restore(&rec.id, false),
-            Err(QuarantineError::IntegrityFailed(Integrity::StoredFileTampered))
+            Err(QuarantineError::IntegrityFailed(
+                Integrity::StoredFileTampered
+            ))
         ));
         std::fs::remove_dir_all(&base).ok();
     }
@@ -542,7 +571,9 @@ mod tests {
         let rec = store.quarantine_file(&victim, "RealName", "m").unwrap();
         // Attacker edits the threat name in the record without the key.
         let rp = base.join("q/records").join(format!("{}.json", rec.id));
-        let text = std::fs::read_to_string(&rp).unwrap().replace("RealName", "ForgedNam");
+        let text = std::fs::read_to_string(&rp)
+            .unwrap()
+            .replace("RealName", "ForgedNam");
         std::fs::write(&rp, text).unwrap();
         let listed = store.list().unwrap();
         assert_eq!(listed[0].1, Integrity::RecordTampered);
