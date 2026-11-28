@@ -38,20 +38,55 @@
   </Style>
 
   <Style x:Key="Nova.Button.Primary" TargetType="Button" BasedOn="{StaticResource Nova.Button.Base}">
-    <Setter Property="Background" Value="{StaticResource Nova.Emerald}"/>
+    <Setter Property="Background" Value="{StaticResource Nova.Gradient.Primary}"/>
     <Setter Property="Foreground" Value="#06130C"/>
     <Setter Property="BorderThickness" Value="0"/>
   </Style>
   <Style x:Key="Nova.Button.Secondary" TargetType="Button" BasedOn="{StaticResource Nova.Button.Base}">
-    <Setter Property="Background" Value="{StaticResource Nova.SurfaceRaised}"/>
+    <Setter Property="Background" Value="{StaticResource Nova.Gradient.Card}"/>
     <Setter Property="Foreground" Value="{StaticResource Nova.TextPrimary}"/>
     <Setter Property="BorderBrush" Value="{StaticResource Nova.BorderStrong}"/>
     <Setter Property="BorderThickness" Value="1"/>
   </Style>
   <Style x:Key="Nova.Button.Danger" TargetType="Button" BasedOn="{StaticResource Nova.Button.Base}">
-    <Setter Property="Background" Value="{StaticResource Nova.Red}"/>
+    <Setter Property="Background" Value="{StaticResource Nova.Gradient.Danger}"/>
     <Setter Property="Foreground" Value="White"/>
     <Setter Property="BorderThickness" Value="0"/>
+  </Style>
+
+  <!-- Sidebar navigation button (v0.1.2): ONE rigid grid for every item —
+       fixed 44px height, fixed icon column, text baseline shared — so the
+       nine items can never drift out of alignment. Selected state is driven
+       by MainWindow code-behind setting Background/Foreground on the active
+       item (the template binds Background through). -->
+  <Style x:Key="Nova.NavButton" TargetType="Button">
+    <Setter Property="FontFamily" Value="{StaticResource Nova.FontFamily}"/>
+    <Setter Property="FontSize" Value="13.5"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
+    <Setter Property="Foreground" Value="{StaticResource Nova.TextSecondary}"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="Height" Value="44"/>
+    <Setter Property="Margin" Value="10,2"/>
+    <Setter Property="Padding" Value="8,0"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="HorizontalContentAlignment" Value="Left"/>
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Nova.FocusVisual}"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="9"
+                  Padding="{TemplateBinding Padding}">
+            <ContentPresenter HorizontalAlignment="Left" VerticalAlignment="Center"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="{StaticResource Nova.Surface}"/></Trigger>
+            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Bd" Property="Opacity" Value="0.78"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Bd" Property="Opacity" Value="0.38"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
   </Style>
   <Style x:Key="Nova.Button.Ghost" TargetType="Button" BasedOn="{StaticResource Nova.Button.Base}">
     <Setter Property="Background" Value="Transparent"/>
@@ -60,15 +95,21 @@
   </Style>
 
   <Style x:Key="Nova.Card" TargetType="Border">
-    <Setter Property="Background" Value="{StaticResource Nova.Surface}"/>
+    <Setter Property="Background" Value="{StaticResource Nova.Gradient.Card}"/>
     <Setter Property="BorderBrush" Value="{StaticResource Nova.Border}"/>
     <Setter Property="BorderThickness" Value="1"/>
     <Setter Property="CornerRadius" Value="{StaticResource Nova.Radius.Medium}"/>
     <Setter Property="Padding" Value="{StaticResource Nova.Padding.Card}"/>
+    <Setter Property="Effect">
+      <Setter.Value><DropShadowEffect Color="Black" Opacity="0.32" BlurRadius="10" ShadowDepth="2" Direction="270"/></Setter.Value>
+    </Setter>
   </Style>
   <Style x:Key="Nova.Card.Raised" TargetType="Border" BasedOn="{StaticResource Nova.Card}">
-    <Setter Property="Background" Value="{StaticResource Nova.SurfaceRaised}"/>
+    <Setter Property="Background" Value="{StaticResource Nova.Gradient.CardRaised}"/>
     <Setter Property="CornerRadius" Value="{StaticResource Nova.Radius.Large}"/>
+    <Setter Property="Effect">
+      <Setter.Value><DropShadowEffect Color="Black" Opacity="0.45" BlurRadius="18" ShadowDepth="3" Direction="270"/></Setter.Value>
+    </Setter>
   </Style>
   <Style x:Key="Nova.Dialog" TargetType="Border" BasedOn="{StaticResource Nova.Card.Raised}">
     <Setter Property="Effect">
@@ -118,7 +159,7 @@
 
   <Style x:Key="Nova.ProgressBar" TargetType="ProgressBar">
     <Setter Property="Height" Value="8"/>
-    <Setter Property="Foreground" Value="{StaticResource Nova.Emerald}"/>
+    <Setter Property="Foreground" Value="{StaticResource Nova.Gradient.Progress}"/>
     <Setter Property="Background" Value="{StaticResource Nova.SurfaceRaised}"/>
     <Setter Property="BorderThickness" Value="0"/>
     <Setter Property="Template">
