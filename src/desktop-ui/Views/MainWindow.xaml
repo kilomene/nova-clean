@@ -1,66 +1,81 @@
 <Window x:Class="NovaClean.Desktop.Views.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="{Binding WindowTitle}" Width="1180" Height="780" MinWidth="960" MinHeight="620"
+        Title="{Binding WindowTitle}" Width="1180" Height="760" MinWidth="760" MinHeight="500"
         Icon="../Assets/nova-clean.ico"
-        Background="{StaticResource Nova.Background}"
+        Background="{StaticResource Nova.Gradient.Page}"
         FontFamily="{StaticResource Nova.FontFamily}">
   <Grid>
     <Grid.ColumnDefinitions>
-      <ColumnDefinition Width="232"/>
+      <ColumnDefinition Width="236"/>
       <ColumnDefinition Width="*"/>
     </Grid.ColumnDefinitions>
 
-    <!-- Sidebar -->
-    <Border Grid.Column="0" Background="{StaticResource Nova.SurfaceMuted}" BorderBrush="{StaticResource Nova.Border}" BorderThickness="0,0,1,0">
+    <!-- Sidebar: brand block + ONE rigid nav grid. Every nav item is the same
+         Nova.NavButton (44px) holding the same two-column grid (38px icon
+         column + label), so icons, padding and baselines are identical on
+         all nine items at any window size. -->
+    <Border Grid.Column="0" Background="{StaticResource Nova.Gradient.Sidebar}" BorderBrush="{StaticResource Nova.Border}" BorderThickness="0,0,1,0">
       <DockPanel>
-        <!-- Nova logo mark: glitch-N — lemon-green left offset copy, white N, hot-pink right offset copy, on black. -->
-        <StackPanel DockPanel.Dock="Top" Margin="20,20,20,8">
-          <Grid Width="52" Height="52" HorizontalAlignment="Left">
-            <Border Background="Black" CornerRadius="10"/>
-            <TextBlock Text="N" FontFamily="{StaticResource Nova.FontFamily.Display}" FontSize="34" FontWeight="Bold"
-                       Foreground="{StaticResource Nova.GlitchGreen}" Margin="-4,4,0,0" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-            <TextBlock Text="N" FontFamily="{StaticResource Nova.FontFamily.Display}" FontSize="34" FontWeight="Bold"
-                       Foreground="{StaticResource Nova.GlitchPink}" Margin="4,4,0,0" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-            <TextBlock Text="N" FontFamily="{StaticResource Nova.FontFamily.Display}" FontSize="34" FontWeight="Bold"
-                       Foreground="White" Margin="0,4,0,0" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-          </Grid>
+        <StackPanel DockPanel.Dock="Top" Margin="20,20,20,4">
+          <Image Source="pack://application:,,,/Assets/nova-clean-icon-badge.png" Width="54" Height="54" HorizontalAlignment="Left"
+                 RenderOptions.BitmapScalingMode="HighQuality"/>
           <TextBlock Text="NOVA Clean" Style="{StaticResource Nova.Text.Brand}" Margin="0,10,0,0"/>
           <TextBlock Text="Security, honestly labelled." Style="{StaticResource Nova.Text.Caption}"/>
         </StackPanel>
 
-        <StackPanel DockPanel.Dock="Top" Margin="8,12,8,0">
-          <Button Style="{StaticResource Nova.Button.Ghost}" HorizontalContentAlignment="Left" Command="{Binding NavigateCommand}" CommandParameter="Dashboard">
-            <StackPanel Orientation="Horizontal"><Border Style="{StaticResource Nova.GlassTile.Small}" Margin="0,0,10,0"><Grid><Ellipse Fill="{StaticResource Nova.GlassHighlight}" Width="14" Height="7" VerticalAlignment="Top" Margin="0,2,0,0"/><Path Style="{StaticResource Nova.IconGlyph}" Data="{StaticResource Icon.Home}" Width="16" Height="16"/></Grid></Border><TextBlock Text="Dashboard" VerticalAlignment="Center" Style="{StaticResource Nova.Text.Body}"/></StackPanel>
-          </Button>
-          <Button Style="{StaticResource Nova.Button.Ghost}" HorizontalContentAlignment="Left" Command="{Binding NavigateCommand}" CommandParameter="ScanCenter">
-            <StackPanel Orientation="Horizontal"><Border Style="{StaticResource Nova.GlassTile.Small}" Margin="0,0,10,0"><Grid><Ellipse Fill="{StaticResource Nova.GlassHighlight}" Width="14" Height="7" VerticalAlignment="Top" Margin="0,2,0,0"/><Path Style="{StaticResource Nova.IconGlyph}" Data="{StaticResource Icon.Scan}" Width="16" Height="16"/></Grid></Border><TextBlock Text="Scan Center" VerticalAlignment="Center" Style="{StaticResource Nova.Text.Body}"/></StackPanel>
-          </Button>
-          <Button Style="{StaticResource Nova.Button.Ghost}" HorizontalContentAlignment="Left" Command="{Binding NavigateCommand}" CommandParameter="ScanRunning">
-            <StackPanel Orientation="Horizontal"><Border Style="{StaticResource Nova.GlassTile.Small}" Margin="0,0,10,0"><Grid><Ellipse Fill="{StaticResource Nova.GlassHighlight}" Width="14" Height="7" VerticalAlignment="Top" Margin="0,2,0,0"/><Path Style="{StaticResource Nova.IconGlyph}" Data="{StaticResource Icon.Play}" Width="16" Height="16"/></Grid></Border><TextBlock Text="Scan Running" VerticalAlignment="Center" Style="{StaticResource Nova.Text.Body}"/></StackPanel>
-          </Button>
-          <Button Style="{StaticResource Nova.Button.Ghost}" HorizontalContentAlignment="Left" Command="{Binding NavigateCommand}" CommandParameter="Threats">
-            <StackPanel Orientation="Horizontal"><Border Style="{StaticResource Nova.GlassTile.Small}" Margin="0,0,10,0"><Grid><Ellipse Fill="{StaticResource Nova.GlassHighlight}" Width="14" Height="7" VerticalAlignment="Top" Margin="0,2,0,0"/><Path Style="{StaticResource Nova.IconGlyph}" Data="{StaticResource Icon.Threat}" Width="16" Height="16"/></Grid></Border><TextBlock Text="Threats" VerticalAlignment="Center" Style="{StaticResource Nova.Text.Body}"/></StackPanel>
-          </Button>
-          <Button Style="{StaticResource Nova.Button.Ghost}" HorizontalContentAlignment="Left" Command="{Binding NavigateCommand}" CommandParameter="Quarantine">
-            <StackPanel Orientation="Horizontal"><Border Style="{StaticResource Nova.GlassTile.Small}" Margin="0,0,10,0"><Grid><Ellipse Fill="{StaticResource Nova.GlassHighlight}" Width="14" Height="7" VerticalAlignment="Top" Margin="0,2,0,0"/><Path Style="{StaticResource Nova.IconGlyph}" Data="{StaticResource Icon.Quarantine}" Width="16" Height="16"/></Grid></Border><TextBlock Text="Quarantine" VerticalAlignment="Center" Style="{StaticResource Nova.Text.Body}"/></StackPanel>
-          </Button>
-          <Button Style="{StaticResource Nova.Button.Ghost}" HorizontalContentAlignment="Left" Command="{Binding NavigateCommand}" CommandParameter="Protection">
-            <StackPanel Orientation="Horizontal"><Border Style="{StaticResource Nova.GlassTile.Small}" Margin="0,0,10,0"><Grid><Ellipse Fill="{StaticResource Nova.GlassHighlight}" Width="14" Height="7" VerticalAlignment="Top" Margin="0,2,0,0"/><Path Style="{StaticResource Nova.IconGlyph}" Data="{StaticResource Icon.Shield}" Width="16" Height="16"/></Grid></Border><TextBlock Text="Protection" VerticalAlignment="Center" Style="{StaticResource Nova.Text.Body}"/></StackPanel>
-          </Button>
-          <Button Style="{StaticResource Nova.Button.Ghost}" HorizontalContentAlignment="Left" Command="{Binding NavigateCommand}" CommandParameter="Updates">
-            <StackPanel Orientation="Horizontal"><Border Style="{StaticResource Nova.GlassTile.Small}" Margin="0,0,10,0"><Grid><Ellipse Fill="{StaticResource Nova.GlassHighlight}" Width="14" Height="7" VerticalAlignment="Top" Margin="0,2,0,0"/><Path Style="{StaticResource Nova.IconGlyph}" Data="{StaticResource Icon.Update}" Width="16" Height="16"/></Grid></Border><TextBlock Text="Updates" VerticalAlignment="Center" Style="{StaticResource Nova.Text.Body}"/></StackPanel>
-          </Button>
-          <Button Style="{StaticResource Nova.Button.Ghost}" HorizontalContentAlignment="Left" Command="{Binding NavigateCommand}" CommandParameter="AgentAccess">
-            <StackPanel Orientation="Horizontal"><Border Style="{StaticResource Nova.GlassTile.Small}" Margin="0,0,10,0"><Grid><Ellipse Fill="{StaticResource Nova.GlassHighlight}" Width="14" Height="7" VerticalAlignment="Top" Margin="0,2,0,0"/><Path Style="{StaticResource Nova.IconGlyph}" Data="{StaticResource Icon.Agent}" Width="16" Height="16"/></Grid></Border><TextBlock Text="Agent Access" VerticalAlignment="Center" Style="{StaticResource Nova.Text.Body}"/></StackPanel>
-          </Button>
-          <Button Style="{StaticResource Nova.Button.Ghost}" HorizontalContentAlignment="Left" Command="{Binding NavigateCommand}" CommandParameter="Settings">
-            <StackPanel Orientation="Horizontal"><Border Style="{StaticResource Nova.GlassTile.Small}" Margin="0,0,10,0"><Grid><Ellipse Fill="{StaticResource Nova.GlassHighlight}" Width="14" Height="7" VerticalAlignment="Top" Margin="0,2,0,0"/><Path Style="{StaticResource Nova.IconGlyph}" Data="{StaticResource Icon.Settings}" Width="16" Height="16"/></Grid></Border><TextBlock Text="Settings" VerticalAlignment="Center" Style="{StaticResource Nova.Text.Body}"/></StackPanel>
-          </Button>
-        </StackPanel>
-
         <TextBlock DockPanel.Dock="Bottom" Margin="20,12" Style="{StaticResource Nova.Text.Caption}"
-                   Text="v0.1.1 — unsigned development build"/>
+                   Text="v0.1.2 — unsigned development build"/>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Margin="0,10,0,0">
+            <Button x:Name="NavDashboard" Style="{StaticResource Nova.NavButton}" Command="{Binding NavigateCommand}" CommandParameter="Dashboard">
+              <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="38"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Image Grid.Column="0" Style="{StaticResource Nova.Icon.Nav}" Tag="navicon" Source="pack://application:,,,/Assets/icons/icon-dashboard.png"/>
+                <TextBlock Grid.Column="1" Text="Dashboard" VerticalAlignment="Center"/></Grid>
+            </Button>
+            <Button x:Name="NavScanCenter" Style="{StaticResource Nova.NavButton}" Command="{Binding NavigateCommand}" CommandParameter="ScanCenter">
+              <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="38"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Image Grid.Column="0" Style="{StaticResource Nova.Icon.Nav}" Tag="navicon" Source="pack://application:,,,/Assets/icons/icon-scan.png"/>
+                <TextBlock Grid.Column="1" Text="Scan Center" VerticalAlignment="Center"/></Grid>
+            </Button>
+            <Button x:Name="NavScanRunning" Style="{StaticResource Nova.NavButton}" Command="{Binding NavigateCommand}" CommandParameter="ScanRunning">
+              <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="38"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Image Grid.Column="0" Style="{StaticResource Nova.Icon.Nav}" Tag="navicon" Source="pack://application:,,,/Assets/icons/icon-play.png"/>
+                <TextBlock Grid.Column="1" Text="Scan Running" VerticalAlignment="Center"/></Grid>
+            </Button>
+            <Button x:Name="NavThreats" Style="{StaticResource Nova.NavButton}" Command="{Binding NavigateCommand}" CommandParameter="Threats">
+              <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="38"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Image Grid.Column="0" Style="{StaticResource Nova.Icon.Nav}" Tag="navicon" Source="pack://application:,,,/Assets/icons/icon-threat.png"/>
+                <TextBlock Grid.Column="1" Text="Threats" VerticalAlignment="Center"/></Grid>
+            </Button>
+            <Button x:Name="NavQuarantine" Style="{StaticResource Nova.NavButton}" Command="{Binding NavigateCommand}" CommandParameter="Quarantine">
+              <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="38"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Image Grid.Column="0" Style="{StaticResource Nova.Icon.Nav}" Tag="navicon" Source="pack://application:,,,/Assets/icons/icon-quarantine.png"/>
+                <TextBlock Grid.Column="1" Text="Quarantine" VerticalAlignment="Center"/></Grid>
+            </Button>
+            <Button x:Name="NavProtection" Style="{StaticResource Nova.NavButton}" Command="{Binding NavigateCommand}" CommandParameter="Protection">
+              <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="38"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Image Grid.Column="0" Style="{StaticResource Nova.Icon.Nav}" Tag="navicon" Source="pack://application:,,,/Assets/icons/icon-shield.png"/>
+                <TextBlock Grid.Column="1" Text="Protection" VerticalAlignment="Center"/></Grid>
+            </Button>
+            <Button x:Name="NavUpdates" Style="{StaticResource Nova.NavButton}" Command="{Binding NavigateCommand}" CommandParameter="Updates">
+              <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="38"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Image Grid.Column="0" Style="{StaticResource Nova.Icon.Nav}" Tag="navicon" Source="pack://application:,,,/Assets/icons/icon-update.png"/>
+                <TextBlock Grid.Column="1" Text="Updates" VerticalAlignment="Center"/></Grid>
+            </Button>
+            <Button x:Name="NavAgentAccess" Style="{StaticResource Nova.NavButton}" Command="{Binding NavigateCommand}" CommandParameter="AgentAccess">
+              <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="38"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Image Grid.Column="0" Style="{StaticResource Nova.Icon.Nav}" Tag="navicon" Source="pack://application:,,,/Assets/icons/icon-agent.png"/>
+                <TextBlock Grid.Column="1" Text="Agent Access" VerticalAlignment="Center"/></Grid>
+            </Button>
+            <Button x:Name="NavSettings" Style="{StaticResource Nova.NavButton}" Command="{Binding NavigateCommand}" CommandParameter="Settings">
+              <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="38"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Image Grid.Column="0" Style="{StaticResource Nova.Icon.Nav}" Tag="navicon" Source="pack://application:,,,/Assets/icons/icon-settings.png"/>
+                <TextBlock Grid.Column="1" Text="Settings" VerticalAlignment="Center"/></Grid>
+            </Button>
+          </StackPanel>
+        </ScrollViewer>
       </DockPanel>
     </Border>
 
