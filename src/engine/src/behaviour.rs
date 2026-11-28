@@ -14,11 +14,23 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum EventKind {
-    FileCreated { path: String },
-    FileModified { path: String, high_entropy_content: bool },
-    FileRenamed { from: String, to: String },
-    FileDeleted { path: String },
-    ProcessCommand { cmdline: String },
+    FileCreated {
+        path: String,
+    },
+    FileModified {
+        path: String,
+        high_entropy_content: bool,
+    },
+    FileRenamed {
+        from: String,
+        to: String,
+    },
+    FileDeleted {
+        path: String,
+    },
+    ProcessCommand {
+        cmdline: String,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -96,7 +108,10 @@ fn is_recovery_destruction(cmdline: &str) -> Option<&'static str> {
         Some("shadow_copy_deletion_command")
     } else if c.contains("bcdedit") && c.contains("recoveryenabled") && c.contains("no") {
         Some("recovery_disable_command")
-    } else if c.contains("wbadmin") && c.contains("delete") && (c.contains("catalog") || c.contains("backup")) {
+    } else if c.contains("wbadmin")
+        && c.contains("delete")
+        && (c.contains("catalog") || c.contains("backup"))
+    {
         Some("backup_catalog_deletion_command")
     } else if c.contains("wmic") && c.contains("shadowcopy") && c.contains("delete") {
         Some("shadow_copy_deletion_wmi")
@@ -124,12 +139,19 @@ pub struct BehaviourMonitor {
 
 impl BehaviourMonitor {
     pub fn new(policy: BehaviourPolicy) -> Self {
-        Self { policy, windows: HashMap::new(), last_incident: HashMap::new() }
+        Self {
+            policy,
+            windows: HashMap::new(),
+            last_incident: HashMap::new(),
+        }
     }
 
     fn allowlisted(&self, process: &str) -> bool {
         let p = process.to_ascii_lowercase();
-        self.policy.process_allowlist.iter().any(|a| p.contains(a.as_str()))
+        self.policy
+            .process_allowlist
+            .iter()
+            .any(|a| p.contains(a.as_str()))
     }
 
     /// Feed one event; returns an incident when the process's window score
@@ -157,7 +179,8 @@ impl BehaviourMonitor {
                     },
                 };
                 if self.should_emit(&process, ev.ts_secs, incident.score) {
-                    self.last_incident.insert(process, (ev.ts_secs, incident.score));
+                    self.last_incident
+                        .insert(process, (ev.ts_secs, incident.score));
                     return Some(incident);
                 }
                 return None;
@@ -182,7 +205,10 @@ impl BehaviourMonitor {
             for (ts, kind) in &window.events {
                 first = first.min(*ts);
                 match kind {
-                    EventKind::FileModified { path, high_entropy_content } => {
+                    EventKind::FileModified {
+                        path,
+                        high_entropy_content,
+                    } => {
                         window.modified_files.insert(path.clone());
                         if *high_entropy_content {
                             window.high_entropy_mods += 1;
@@ -230,8 +256,10 @@ impl BehaviourMonitor {
             (score, indicators, modified, window.first_ts, window.last_ts)
         };
 
-        if score >= self.policy.incident_threshold && self.should_emit(&process, ev.ts_secs, score) {
-            self.last_incident.insert(process.clone(), (ev.ts_secs, score));
+        if score >= self.policy.incident_threshold && self.should_emit(&process, ev.ts_secs, score)
+        {
+            self.last_incident
+                .insert(process.clone(), (ev.ts_secs, score));
             return Some(Incident {
                 process,
                 score,
@@ -264,7 +292,11 @@ mod tests {
     use super::*;
 
     fn ev(ts: u64, proc_name: &str, kind: EventKind) -> BehaviourEvent {
-        BehaviourEvent { ts_secs: ts, process: proc_name.into(), kind }
+        BehaviourEvent {
+            ts_secs: ts,
+            process: proc_name.into(),
+            kind,
+        }
     }
 
     #[test]
@@ -275,7 +307,10 @@ mod tests {
             let r = m.observe(ev(
                 100 + i / 10,
                 "evil.exe",
-                EventKind::FileModified { path: format!("doc{i}.docx"), high_entropy_content: true },
+                EventKind::FileModified {
+                    path: format!("doc{i}.docx"),
+                    high_entropy_content: true,
+                },
             ));
             if r.is_some() {
                 incident = r;
@@ -283,7 +318,10 @@ mod tests {
             let r2 = m.observe(ev(
                 100 + i / 10,
                 "evil.exe",
-                EventKind::FileRenamed { from: format!("doc{i}.docx"), to: format!("doc{i}.docx.locked") },
+                EventKind::FileRenamed {
+                    from: format!("doc{i}.docx"),
+                    to: format!("doc{i}.docx.locked"),
+                },
             ));
             if r2.is_some() {
                 incident = r2;
@@ -301,7 +339,10 @@ mod tests {
             let r = m.observe(ev(
                 200 + i * 3,
                 "winword.exe",
-                EventKind::FileModified { path: format!("report{i}.docx"), high_entropy_content: false },
+                EventKind::FileModified {
+                    path: format!("report{i}.docx"),
+                    high_entropy_content: false,
+                },
             ));
             assert!(r.is_none());
         }
@@ -314,7 +355,10 @@ mod tests {
             let r = m.observe(ev(
                 300 + i / 10,
                 "veeam-backup.exe",
-                EventKind::FileModified { path: format!("f{i}.dat"), high_entropy_content: true },
+                EventKind::FileModified {
+                    path: format!("f{i}.dat"),
+                    high_entropy_content: true,
+                },
             ));
             assert!(r.is_none(), "backup tool must never be scored");
         }
@@ -326,7 +370,9 @@ mod tests {
         let inc = m.observe(ev(
             400,
             "evil.exe",
-            EventKind::ProcessCommand { cmdline: "vssadmin delete shadows /all /quiet".into() },
+            EventKind::ProcessCommand {
+                cmdline: "vssadmin delete shadows /all /quiet".into(),
+            },
         ));
         assert!(inc.is_some());
         assert_eq!(inc.unwrap().indicators[0], "shadow_copy_deletion_command");
@@ -340,7 +386,10 @@ mod tests {
             let r = m.observe(ev(
                 500 + i * 10,
                 "editor.exe",
-                EventKind::FileModified { path: format!("f{i}.txt"), high_entropy_content: false },
+                EventKind::FileModified {
+                    path: format!("f{i}.txt"),
+                    high_entropy_content: false,
+                },
             ));
             assert!(r.is_none());
         }
@@ -348,15 +397,22 @@ mod tests {
 
     #[test]
     fn terminate_only_recommended_when_policy_allows() {
-        let mut policy = BehaviourPolicy::default();
-        policy.terminate_allowed = true;
+        let policy = BehaviourPolicy {
+            terminate_allowed: true,
+            ..Default::default()
+        };
         let mut m = BehaviourMonitor::new(policy);
         let inc = m.observe(ev(
             700,
             "evil.exe",
-            EventKind::ProcessCommand { cmdline: "bcdedit /set recoveryenabled no".into() },
+            EventKind::ProcessCommand {
+                cmdline: "bcdedit /set recoveryenabled no".into(),
+            },
         ));
         // Score 90 command incident + terminate_allowed → recommendation on.
-        assert_eq!(inc.unwrap().containment, Containment::TerminateProcessRecommended);
+        assert_eq!(
+            inc.unwrap().containment,
+            Containment::TerminateProcessRecommended
+        );
     }
 }
