@@ -22,8 +22,10 @@ public sealed class ServiceCore
     public UserModeMonitor Monitor { get; }
     public AgentGate Gate { get; }
     public AgentTokenStore Tokens { get; }
+    public AgentSessionStore Sessions { get; }
     public AgentAuditLog AgentAudit { get; }
     public AgentApiServer AgentApi { get; }
+    public TunnelSupervisor Tunnel { get; }
 
     public ServiceCore(string dataDir)
     {
@@ -37,8 +39,10 @@ public sealed class ServiceCore
         Monitor = new UserModeMonitor(Log, State, Engine, Quarantine);
         Gate = new AgentGate();
         Tokens = new AgentTokenStore(dataDir);
+        Sessions = new AgentSessionStore();
         AgentAudit = new AgentAuditLog(dataDir);
         AgentApi = new AgentApiServer(this, Tokens, AgentAudit);
+        Tunnel = new TunnelSupervisor(dataDir, AgentAudit);
     }
 
     public void Start()
@@ -46,6 +50,21 @@ public sealed class ServiceCore
         Log.Append("service", "NOVA Clean service starting. Engine: " + Engine.State + ".");
         ApplySettingsSideEffects();
         Scans.StartScheduler();
+        // Boot/quick-start scan (owner option, default off): one quick scan
+        // shortly after service start. A failure (e.g. engine unavailable)
+        // is logged honestly and never blocks service startup.
+        if (State.GetSettings().BootScanEnabled)
+        {
+            try
+            {
+                Scans.Start("quick", null);
+                Log.Append("service", "Boot quick-scan started (bootScanEnabled).");
+            }
+            catch (Exception ex)
+            {
+                Log.Append("service", "Boot quick-scan could not start: " + ex.Message);
+            }
+        }
         _ipc = new IpcServer(this);
         _ipc.Start();
         Log.Append("service", "NOVA Clean service running. IPC pipe: " + Protocol.PipeName + ".");
@@ -54,7 +73,9 @@ public sealed class ServiceCore
     public void Stop()
     {
         try { _ipc?.Stop(); } catch (Exception) { }
+        try { Tunnel.Stop(); } catch (Exception) { }
         try { AgentApi.Stop(); } catch (Exception) { }
+        Sessions.RevokeAll();
         try { Monitor.Stop(); } catch (Exception) { }
         try { Scans.DisposeScheduler(); } catch (Exception) { }
         Gate.Clear();
@@ -73,6 +94,19 @@ public sealed class ServiceCore
         else if (!settings.RealTimeProtection && Monitor.Running)
             Monitor.Stop();
         ReconcileAgentListener();
+        ReconcileTunnel();
+    }
+
+    /// <summary>
+    /// The tunnel runs only when Agent Access AND the tunnel are enabled and
+    /// the kill switch is off. The supervisor itself reports honestly when
+    /// cloudflared or the owner's tunnel config is missing (not-configured).
+    /// </summary>
+    public void ReconcileTunnel()
+    {
+        var settings = State.GetSettings();
+        Tunnel.Reconcile(settings.AgentAccessEnabled, settings.AgentTunnelEnabled,
+            State.KillSwitchEngaged, settings.AgentTunnelHostname);
     }
 
     /// <summary>
@@ -145,7 +179,10 @@ public sealed class ServiceCore
             PendingPlanId = plan?.PlanId ?? "",
             PendingPlanSummary = plan?.Summary ?? "",
             ConsentGranted = Gate.ConsentGranted,
-            TunnelState = "not-configured"
+            TunnelState = Tunnel.State,
+            TunnelHostname = State.GetSettings().AgentTunnelHostname,
+            TunnelDetail = Tunnel.Detail,
+            PairedSessions = Sessions.ActiveCount
         };
     }
 }
