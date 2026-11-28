@@ -1,0 +1,398 @@
+using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text;
+using System.Text.Json;
+using NovaClean.Ipc;
+
+namespace NovaClean.Service;
+
+/// <summary>
+/// Named-pipe IPC server (pipe: NovaClean.Service.v1).
+///
+/// SECURITY MODEL — the pipe ACL is the authorization boundary (see
+/// docs/IPC_PROTOCOL.md): the PipeSecurity grants access ONLY to the current
+/// user (the account the service runs as / the owner session), LocalSystem and
+/// BuiltinAdministrators. Any other local account cannot even open the pipe.
+///
+/// SESSION POLICY: one client session at a time. The accept loop is strictly
+/// sequential — a second concurrent connection waits in the pipe backlog until
+/// the first session closes. Privileged operations are therefore never
+/// interleaved between two UI sessions.
+///
+/// VALIDATION: every field of every command is validated; an unknown command,
+/// an unknown settings key, or a wrongly-typed value rejects the whole request.
+/// There is no arbitrary command execution and no arbitrary file access:
+/// quarantine operations take an opaque id resolved inside the store only.
+/// </summary>
+public sealed class IpcServer
+{
+    private readonly ServiceCore _core;
+    private CancellationTokenSource? _cts;
+
+    public IpcServer(ServiceCore core) { _core = core; }
+
+    public void Start()
+    {
+        _cts = new CancellationTokenSource();
+        var token = _cts.Token;
+        Task.Run(delegate { AcceptLoop(token); });
+    }
+
+    public void Stop() { try { _cts?.Cancel(); } catch (Exception) { } }
+
+    private static PipeSecurity BuildPipeSecurity()
+    {
+        var security = new PipeSecurity();
+        var currentUser = WindowsIdentity.GetCurrent().User;
+        if (currentUser != null)
+            security.AddAccessRule(new PipeAccessRule(currentUser, PipeAccessRights.FullControl, AccessControlType.Allow));
+        security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+            PipeAccessRights.FullControl, AccessControlType.Allow));
+        security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+            PipeAccessRights.FullControl, AccessControlType.Allow));
+        return security;
+    }
+
+    private async Task AcceptLoop(CancellationToken ct)
+    {
+        var security = BuildPipeSecurity();
+        while (!ct.IsCancellationRequested)
+        {
+            NamedPipeServerStream? server = null;
+            try
+            {
+                server = new NamedPipeServerStream(Protocol.PipeName, PipeDirection.InOut, 1,
+                    PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, security);
+                await server.WaitForConnectionAsync(ct).ConfigureAwait(false);
+                await ServeSession(server, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { server?.Dispose(); return; }
+            catch (Exception ex)
+            {
+                _core.Log.Append("service", "IPC session error: " + ex.Message);
+                server?.Dispose();
+            }
+        }
+    }
+
+    private async Task ServeSession(NamedPipeServerStream pipe, CancellationToken ct)
+    {
+        using (pipe)
+        {
+            while (pipe.IsConnected && !ct.IsCancellationRequested)
+            {
+                byte[]? payload;
+                try { payload = await Framing.ReadMessageAsync(pipe, ct).ConfigureAwait(false); }
+                catch (InvalidDataException)
+                {
+                    // Oversized or malformed frame: protocol violation — drop the session.
+                    _core.Log.Append("service", "IPC client sent an oversized/malformed frame; session dropped.");
+                    return;
+                }
+                if (payload == null) return;
+                IpcResponse response = Dispatch(payload);
+                byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(response, JsonOptions.Default);
+                await Framing.WriteMessageAsync(pipe, bytes, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    // ---------------- Dispatch + validation ----------------
+
+    private IpcResponse Dispatch(byte[] payload)
+    {
+        IpcRequest? request;
+        try
+        {
+            request = JsonSerializer.Deserialize<IpcRequest>(Encoding.UTF8.GetString(payload), JsonOptions.Default);
+        }
+        catch (Exception)
+        {
+            return IpcResponse.Error("", ErrorCodes.InvalidRequest, "Request is not valid protocol JSON.");
+        }
+        if (request == null || string.IsNullOrWhiteSpace(request.Command))
+            return IpcResponse.Error(request?.Id ?? "", ErrorCodes.InvalidRequest, "Request has no command.");
+        string id = request.Id ?? "";
+        try
+        {
+            switch (request.Command)
+            {
+                case Protocol.CmdHealth:
+                    NoPayload(request);
+                    return IpcResponse.Success(id, _core.BuildHealth());
+                case Protocol.CmdScanStart:
+                    return IpcResponse.Success(id, HandleScanStart(request));
+                case Protocol.CmdScanCancel:
+                    NoPayload(request);
+                    return IpcResponse.Success(id, _core.Scans.Cancel());
+                case Protocol.CmdScanStatus:
+                    NoPayload(request);
+                    return IpcResponse.Success(id, _core.Scans.Status);
+                case Protocol.CmdQuarantineList:
+                    NoPayload(request);
+                    return IpcResponse.Success(id, new QuarantineListResult { Items = _core.Quarantine.List() });
+                case Protocol.CmdQuarantineRestore:
+                    return IpcResponse.Success(id, HandleQuarantine(request, restore: true));
+                case Protocol.CmdQuarantineDelete:
+                    return IpcResponse.Success(id, HandleQuarantine(request, restore: false));
+                case Protocol.CmdSettingsGet:
+                    NoPayload(request);
+                    return IpcResponse.Success(id, _core.State.GetSettings());
+                case Protocol.CmdSettingsSet:
+                    return IpcResponse.Success(id, HandleSettingsSet(request));
+                case Protocol.CmdEventsList:
+                    return IpcResponse.Success(id, HandleEventsList(request));
+                case Protocol.CmdUpdatesCheck:
+                    NoPayload(request);
+                    return IpcResponse.Success(id, HandleUpdatesCheck());
+                case Protocol.CmdAgentStatus:
+                    NoPayload(request);
+                    return IpcResponse.Success(id, _core.BuildAgentStatus());
+                case Protocol.CmdAgentConsent:
+                    return IpcResponse.Success(id, HandleAgentConsent(request));
+                case Protocol.CmdAgentKillSwitch:
+                    NoPayload(request);
+                    return IpcResponse.Success(id, HandleAgentKillSwitch());
+                case Protocol.CmdAgentRotateToken:
+                    NoPayload(request);
+                    return IpcResponse.Success(id, HandleAgentRotateToken());
+                case Protocol.CmdAgentAudit:
+                    return IpcResponse.Success(id, HandleAgentAudit(request));
+                default:
+                    return IpcResponse.Error(id, ErrorCodes.UnknownCommand, "Unknown command: " + request.Command);
+            }
+        }
+        catch (RequestException ex)
+        {
+            return IpcResponse.Error(id, ex.Code, ex.Message);
+        }
+        catch (Exception ex)
+        {
+            return IpcResponse.Error(id, ErrorCodes.Internal, "Internal error: " + ex.Message);
+        }
+    }
+
+    private sealed class RequestException : Exception
+    {
+        public string Code { get; }
+        public RequestException(string code, string message) : base(message) { Code = code; }
+    }
+
+    private static void NoPayload(IpcRequest request)
+    {
+        if (request.Payload != null && request.Payload.Value.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var _ in request.Payload.Value.EnumerateObject())
+                throw new RequestException(ErrorCodes.InvalidField, "Command '" + request.Command + "' takes no payload fields.");
+        }
+    }
+
+    private static T RequirePayload<T>(IpcRequest request) where T : class
+    {
+        if (request.Payload == null)
+            throw new RequestException(ErrorCodes.InvalidRequest, "Command '" + request.Command + "' requires a payload.");
+        var value = request.Payload.Value.Deserialize<T>(JsonOptions.Default);
+        if (value == null)
+            throw new RequestException(ErrorCodes.InvalidRequest, "Payload could not be read.");
+        return value;
+    }
+
+    private ScanStatusResult HandleScanStart(IpcRequest request)
+    {
+        var payload = RequirePayload<ScanStartPayload>(request);
+        if (payload.Mode != "quick" && payload.Mode != "full" && payload.Mode != "custom")
+            throw new RequestException(ErrorCodes.InvalidField, "scan.start mode must be quick, full or custom.");
+        if (payload.Mode != "custom" && payload.Paths != null && payload.Paths.Length > 0)
+            throw new RequestException(ErrorCodes.InvalidField, "scan.start paths are only allowed for custom mode.");
+        if (payload.Paths != null)
+            foreach (string p in payload.Paths)
+                if (string.IsNullOrWhiteSpace(p) || p.Length > 1024)
+                    throw new RequestException(ErrorCodes.InvalidField, "Invalid scan path entry.");
+        try
+        {
+            return _core.Scans.Start(payload.Mode, payload.Paths);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new RequestException(ErrorCodes.InvalidField, ex.Message);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new RequestException(ErrorCodes.Conflict, ex.Message);
+        }
+    }
+
+    private object HandleQuarantine(IpcRequest request, bool restore)
+    {
+        var payload = RequirePayload<IdPayload>(request);
+        if (string.IsNullOrWhiteSpace(payload.Id) || payload.Id.Length > 64)
+            throw new RequestException(ErrorCodes.InvalidField, "A quarantine id is required.");
+        bool ok = restore
+            ? _core.Quarantine.Restore(payload.Id, out string error)
+            : _core.Quarantine.Delete(payload.Id, out error);
+        if (!ok)
+            throw new RequestException(ErrorCodes.NotFound, error);
+        _core.Log.Append("quarantine", "Quarantine item " + payload.Id + (restore ? " restored." : " deleted."));
+        return new Dictionary<string, object> { { "ok", true }, { "id", payload.Id } };
+    }
+
+    private SettingsDto HandleSettingsSet(IpcRequest request)
+    {
+        var payload = RequirePayload<SettingsSetPayload>(request);
+        if (payload.Settings.Count == 0)
+            throw new RequestException(ErrorCodes.InvalidField, "settings.set requires at least one setting.");
+        var settings = _core.State.GetSettings();
+        foreach (var pair in payload.Settings)
+        {
+            if (!Protocol.SettingsAllowList.Contains(pair.Key))
+                throw new RequestException(ErrorCodes.InvalidField, "Unknown or non-settable setting key: " + pair.Key);
+            switch (pair.Key)
+            {
+                case "realTimeProtection": settings.RealTimeProtection = RequireBool(pair.Key, pair.Value); break;
+                case "scheduledScanEnabled": settings.ScheduledScanEnabled = RequireBool(pair.Key, pair.Value); break;
+                case "cloudReputation": settings.CloudReputation = RequireBool(pair.Key, pair.Value); break;
+                case "agentAccessEnabled":
+                    settings.AgentAccessEnabled = RequireBool(pair.Key, pair.Value);
+                    if (settings.AgentAccessEnabled)
+                        _core.State.KillSwitchEngaged = false; // owner re-enabling in Settings is the only way back from a kill switch
+                    break;
+                case "scheduledScanTime":
+                    {
+                        string v = RequireString(pair.Key, pair.Value);
+                        if (v.Length != 5 || !TimeSpan.TryParse(v, out _))
+                            throw new RequestException(ErrorCodes.InvalidField, "scheduledScanTime must be HH:mm (24-hour).");
+                        settings.ScheduledScanTime = v;
+                        break;
+                    }
+                case "exclusions":
+                    settings.Exclusions = RequireStringArray(pair.Key, pair.Value);
+                    break;
+            }
+        }
+        _core.State.SaveSettings(settings);
+        _core.ApplySettingsSideEffects();
+        _core.Log.Append("settings", "Settings updated via IPC.");
+        return _core.State.GetSettings();
+    }
+
+    private static bool RequireBool(string key, JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.True && value.ValueKind != JsonValueKind.False)
+            throw new RequestException(ErrorCodes.InvalidField, "Setting '" + key + "' must be a boolean.");
+        return value.GetBoolean();
+    }
+
+    private static string RequireString(string key, JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.String)
+            throw new RequestException(ErrorCodes.InvalidField, "Setting '" + key + "' must be a string.");
+        return value.GetString() ?? "";
+    }
+
+    private static string[] RequireStringArray(string key, JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.Array)
+            throw new RequestException(ErrorCodes.InvalidField, "Setting '" + key + "' must be an array of strings.");
+        var list = new List<string>();
+        foreach (var item in value.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String)
+                throw new RequestException(ErrorCodes.InvalidField, "Setting '" + key + "' must contain only strings.");
+            string s = item.GetString() ?? "";
+            if (s.Length > 1024) throw new RequestException(ErrorCodes.InvalidField, "Exclusion entry too long.");
+            list.Add(s);
+            if (list.Count > 100) throw new RequestException(ErrorCodes.InvalidField, "Too many exclusions (max 100).");
+        }
+        return list.ToArray();
+    }
+
+    private EventsListResult HandleEventsList(IpcRequest request)
+    {
+        long since = 0;
+        string? type = null;
+        if (request.Payload != null)
+        {
+            var payload = RequirePayload<EventsListPayload>(request);
+            if (payload.SinceSequence < 0)
+                throw new RequestException(ErrorCodes.InvalidField, "sinceSequence must be >= 0.");
+            since = payload.SinceSequence;
+            type = payload.Type;
+        }
+        return _core.Log.List(since, type);
+    }
+
+    private UpdatesCheckResult HandleUpdatesCheck()
+    {
+        // Honest default: this build has no signed update source configured, and
+        // signed-manifest verification belongs to the Rust updater. The service
+        // never downloads or applies anything here.
+        string? source = Environment.GetEnvironmentVariable("NOVACLEAN_UPDATE_MANIFEST_URL");
+        if (string.IsNullOrWhiteSpace(source))
+        {
+            return new UpdatesCheckResult
+            {
+                State = "not-configured",
+                Message = "No update source is configured for this build. No check was performed and nothing was downloaded.",
+                CurrentDefinitionsVersion = _core.Engine.DefinitionsVersion,
+                CurrentEngineVersion = _core.Engine.Version
+            };
+        }
+        return new UpdatesCheckResult
+        {
+            State = "check-failed",
+            Message = "An update source URL is configured, but signed-manifest verification (Rust updater) is not wired into the service yet. No update was downloaded or applied.",
+            CurrentDefinitionsVersion = _core.Engine.DefinitionsVersion,
+            CurrentEngineVersion = _core.Engine.Version
+        };
+    }
+
+    // ---- Phase 9 owner controls. Reachable ONLY on this ACL'd named pipe. ----
+
+    private AgentStatusResult HandleAgentConsent(IpcRequest request)
+    {
+        var payload = RequirePayload<AgentConsentPayload>(request);
+        if (string.IsNullOrWhiteSpace(payload.PlanId))
+            throw new RequestException(ErrorCodes.InvalidField, "agent.consent requires a planId.");
+        if (!_core.Gate.SetConsent(payload.Granted, payload.PlanId, out string error))
+            throw new RequestException(ErrorCodes.Conflict, error);
+        _core.AgentAudit.Append("allowed", "IPC", "agent.consent",
+            "Owner " + (payload.Granted ? "GRANTED" : "REVOKED") + " consent for plan " + payload.PlanId + " from the local UI.");
+        _core.Log.Append("service", "Agent Access: owner consent " + (payload.Granted ? "granted" : "revoked") + " for plan " + payload.PlanId + ".");
+        return _core.BuildAgentStatus();
+    }
+
+    private AgentStatusResult HandleAgentKillSwitch()
+    {
+        _core.Gate.Clear();
+        _core.State.KillSwitchEngaged = true;
+        var settings = _core.State.GetSettings();
+        settings.AgentAccessEnabled = false;
+        _core.State.SaveSettings(settings);
+        _core.ReconcileAgentListener();
+        _core.AgentAudit.Append("executed", "IPC", "agent.killswitch",
+            "Owner engaged the Agent Access kill switch from the local UI: plan+consent cleared, listener stopped, Agent Access disabled.");
+        _core.Log.Append("service", "Agent Access kill switch engaged by owner.");
+        return _core.BuildAgentStatus();
+    }
+
+    private AgentStatusResult HandleAgentRotateToken()
+    {
+        _core.Tokens.Rotate(); // old token invalid from this moment
+        _core.AgentAudit.Append("executed", "IPC", "agent.rotateToken",
+            "Owner rotated the Agent API token from the local UI. The previous token is invalid.");
+        _core.Log.Append("service", "Agent Access token rotated by owner.");
+        return _core.BuildAgentStatus();
+    }
+
+    private AgentAuditResult HandleAgentAudit(IpcRequest request)
+    {
+        int max = 50;
+        if (request.Payload != null)
+        {
+            var payload = RequirePayload<AgentAuditPayload>(request);
+            max = payload.Max;
+        }
+        return new AgentAuditResult { Entries = _core.AgentAudit.ReadRecent(max) };
+    }
+}
