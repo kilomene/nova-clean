@@ -223,6 +223,10 @@ jobs:
             throw "SMOKE FAIL: smoke mode did not exit within 600s"
           }
           "Smoke mode exit code: $($p.ExitCode)"
+          foreach ($logName in @("ui-crash.log", "ui-startup.log")) {
+            $logPath = Join-Path $env:ProgramData "NovaClean\logs\$logName"
+            if (Test-Path $logPath) { "===== $logName ====="; Get-Content $logPath -Raw }
+          }
           if (-not (Test-Path $resultPath)) { throw "SMOKE FAIL: smoke-result.json was not written" }
           Copy-Item $resultPath (Join-Path $PWD "build\smoke\smoke-result.json") -ErrorAction SilentlyContinue
           $json = Get-Content $resultPath -Raw
@@ -286,7 +290,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: novaclean-smoke-evidence
-          path: build/smoke/**
+          path: |
+            build/smoke/**
+            C:\ProgramData\NovaClean\logs\**
           if-no-files-found: ignore
 
       - name: "SMOKE evidence dump (always): app + service logs from ProgramData"
