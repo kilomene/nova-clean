@@ -84,6 +84,15 @@ engine EICAR, normal-launch aliveness) all remain.
 ### Notes
 - Runtime on the owner's own PC is **to be re-proven by his reinstall
   of 0.1.2** — deliberately not claimed here in advance.
+- **First CI attempt of this round failed and published nothing** (the
+  gate working as intended): the smoke mode's screenshot code used
+  `System.Drawing`, which a WPF-only project does not reference
+  (CS1069). It was rewritten to raw user32/gdi32 P/Invoke + WPF's own
+  PNG encoder — still zero external dependencies — and the release
+  workflow's multi-command publish/engine-gate steps now check
+  `$LASTEXITCODE` after every command, after a pwsh step masked the
+  publish failure behind a later success and surfaced it as a staging
+  error instead.
 
 ## [0.1.1] — 2026-11-28 — the build that actually starts
 
