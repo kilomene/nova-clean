@@ -6,10 +6,12 @@ using NovaClean.Ipc;
 namespace NovaClean.Service;
 
 /// <summary>
-/// Phase 9 (foundation): localhost-only Agent Deep-Clean API.
+/// Phase 9: localhost-only Agent Deep-Clean API.
 ///
 /// - Binds ONLY http://127.0.0.1:47821/ — loopback, never a LAN/public address.
-///   There is no tunnel in this phase; remote reachability is a later milestone.
+///   Remote reachability exists only through the service-supervised
+///   cloudflared tunnel (TunnelSupervisor), which forwards the public
+///   hostname to this loopback listener and nothing else.
 /// - The listener does not even start unless the owner enabled Agent Access
 ///   (agentAccessEnabled setting, default FALSE) and the kill switch is off.
 /// - Every request requires "Authorization: Bearer &lt;per-install token&gt;".
@@ -51,6 +53,7 @@ public sealed class AgentApiServer
 
     public void Stop()
     {
+        _core.Sessions.RevokeAll(); // listener down = every paired session revoked
         try { _cts?.Cancel(); } catch (Exception) { }
         try { _listener?.Stop(); } catch (Exception) { }
         try { _listener?.Close(); } catch (Exception) { }
@@ -80,12 +83,23 @@ public sealed class AgentApiServer
         string method = request.HttpMethod;
         string path = request.Url?.AbsolutePath ?? "";
 
-        // --- Auth first. Denied requests are audited exactly like allowed ones.
+        // --- Pairing exchange: the ONLY route that does not take a Bearer
+        // header. The agent presents the per-install pairing token in the
+        // body once and receives a 24-hour session token. Every attempt,
+        // allowed or denied, is audited.
+        if (method == "POST" && path == "/agent/pair")
+        {
+            HandlePair(context, method, path);
+            return;
+        }
+
+        // --- Auth: the per-install token OR a live paired session token.
+        // Denied requests are audited exactly like allowed ones.
         string? auth = request.Headers["Authorization"];
         string? presented = null;
         if (auth != null && auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
             presented = auth.Substring("Bearer ".Length).Trim();
-        if (!_tokens.Validate(presented))
+        if (!_tokens.Validate(presented) && !_core.Sessions.Validate(presented))
         {
             _audit.Append("denied", method, path, "Missing or invalid bearer token.");
             TryWrite(context, 401, ErrorJson("unauthorized", "A valid Agent API bearer token is required."));
@@ -207,6 +221,31 @@ public sealed class AgentApiServer
                 TryWrite(context, 404, ErrorJson("not_found", "Unknown agent endpoint."));
                 break;
         }
+    }
+
+    private void HandlePair(HttpListenerContext context, string method, string path)
+    {
+        string? pairingToken = ReadStringField(context, "pairingToken");
+        if (string.IsNullOrEmpty(pairingToken) || !_tokens.Validate(pairingToken))
+        {
+            _audit.Append("denied", method, path, "Pairing refused: missing or invalid pairing token.");
+            TryWrite(context, 401, ErrorJson("unauthorized", "Pairing requires the per-install pairing token."));
+            return;
+        }
+        string session = _core.Sessions.Issue();
+        var expiry = _core.Sessions.ExpiryOf(session);
+        var settings = _core.State.GetSettings();
+        var payload = new Dictionary<string, object>
+        {
+            { "sessionToken", session },
+            { "expiresAtUtc", expiry?.ToString("o") ?? "" },
+            { "hostname", settings.AgentTunnelHostname },
+            { "apiBase", "http://127.0.0.1:" + Port },
+            { "note", "Session valid 24 hours or until token rotation, kill switch, or listener stop — whichever comes first. Remediation execution still requires per-plan owner consent from the local UI." }
+        };
+        _audit.Append("allowed", method, path, "Pairing succeeded: session issued (expires " +
+            (expiry?.ToString("o") ?? "unknown") + "). Pairing token itself is not stored by the agent beyond this exchange.");
+        TryWrite(context, 200, JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions.Default));
     }
 
     private void ExecuteRemediation(HttpListenerContext context, string method, string path)
