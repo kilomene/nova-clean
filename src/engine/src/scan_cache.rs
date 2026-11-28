@@ -24,7 +24,9 @@ pub struct ScanCache {
 }
 
 fn escape_path(p: &str) -> String {
-    p.replace('\\', "\\\\").replace('\t', "\\t").replace('\n', "\\n")
+    p.replace('\\', "\\\\")
+        .replace('\t', "\\t")
+        .replace('\n', "\\n")
 }
 fn unescape_path(s: &str) -> String {
     let mut out = String::new();
@@ -77,7 +79,11 @@ impl ScanCache {
     pub fn record_clean(&mut self, path: &str, mtime_secs: u64, size: u64, sha256: &str) {
         self.entries.insert(
             path.to_string(),
-            CacheEntry { mtime_secs, size, sha256: sha256.to_string() },
+            CacheEntry {
+                mtime_secs,
+                size,
+                sha256: sha256.to_string(),
+            },
         );
     }
 
@@ -124,7 +130,11 @@ impl ScanCache {
             }
             cache.entries.insert(
                 unescape_path(f[3]),
-                CacheEntry { mtime_secs: mtime, size, sha256: f[2].to_string() },
+                CacheEntry {
+                    mtime_secs: mtime,
+                    size,
+                    sha256: f[2].to_string(),
+                },
             );
         }
         cache
