@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>NovaClean.Desktop</RootNamespace>
+    <AssemblyName>NovaClean</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Official app icon: BADGE variant (Osh's decision, 2026-11-28) — Nova logo + emerald/gold shield badge, bottom-right. -->
+    <ApplicationIcon>Assets\nova-clean.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ipc\NovaClean.Ipc.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Resource Include="Assets\nova-clean.ico"/>
+    <Resource Include="Assets\nova-clean-icon-badge-square.png"/>
+    <Resource Include="Assets\nova-clean-icon-badge.png"/>
+  </ItemGroup>
+</Project>
