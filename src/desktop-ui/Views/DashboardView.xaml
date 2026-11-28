@@ -16,13 +16,21 @@
 
       <Border Style="{StaticResource Nova.Card.Raised}" Margin="0,16,0,0">
         <StackPanel>
-          <StackPanel Orientation="Horizontal">
-            <Image Style="{StaticResource Nova.Icon.Card}" Source="pack://application:,,,/Assets/icons/icon-shield.png"/>
-            <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
+          <!-- Grid, not a horizontal StackPanel: a StackPanel measures its
+               children at infinite width, so the long protection headline
+               overflowed the card and clipped mid-word (caught by the
+               v0.1.2 smoke layout assertion + screenshot). The * column
+               bounds the text stack, and Title/BodySecondary wrap. -->
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Image Grid.Column="0" Style="{StaticResource Nova.Icon.Card}" Source="pack://application:,,,/Assets/icons/icon-shield.png"/>
+            <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center">
               <TextBlock Text="{Binding ProtectionHeadline}" Style="{StaticResource Nova.Text.Title}"/>
               <TextBlock Text="{Binding MonitorState}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,4,0,0"/>
             </StackPanel>
-          </StackPanel>
+          </Grid>
           <Border Style="{StaticResource Nova.Divider}"/>
           <TextBlock Text="{Binding EngineState}" Style="{StaticResource Nova.Text.Body}"/>
           <TextBlock Text="{Binding LastScanSummary}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,6,0,0"/>
