@@ -24,7 +24,7 @@ public sealed class ScanCenterViewModel : ViewModelBase
         QuickScanCommand = new AsyncRelayCommand(delegate { return StartAsync("quick"); }, OnError);
         FullScanCommand = new AsyncRelayCommand(delegate { return StartAsync("full"); }, OnError);
         CustomScanCommand = new AsyncRelayCommand(delegate { return StartAsync("custom"); }, OnError);
-        CancelCommand = new AsyncRelayCommand(CancelAsync, OnError);
+        CancelCommand = new AsyncRelayCommand(delegate (object? _) { return CancelAsync(); }, OnError);
         AddPathCommand = new RelayCommand(delegate
         {
             string? folder = PickFolder?.Invoke();
