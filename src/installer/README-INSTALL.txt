@@ -1,4 +1,4 @@
-NOVA Clean 0.1.0 — install notes
+NOVA Clean 0.1.1 — install notes
 ================================
 
 Publisher: Nova Inc
@@ -9,13 +9,25 @@ has published a signed release with a verifiable certificate.
 
 What gets installed
 -------------------
-- NovaClean.exe          — the desktop app (this folder)
-- NovaCleanService.exe   — the "NOVA Clean Service" Windows service
+- The desktop app (NovaClean.exe + NovaClean.dll and its runtime files)
+- The "NOVA Clean Service" (NovaCleanService.exe + its runtime files)
 - NovaClean.Ipc.dll      — the shared IPC contract library
-- engine\                — the Rust detection engine binary, when included
-                           in the build. If it is absent, the app says so
-                           honestly: scanning is unavailable, and the
-                           service never invents results.
+- engine\                — the Rust detection engine binary
+The app and service are SELF-CONTAINED: the .NET 8 runtime they need is
+installed alongside them in this folder. No separate runtime download is
+required. (0.1.0 shipped without the apps' own DLLs and could not start;
+0.1.1 fixes that — see the changelog.)
+
+If anything fails to start
+--------------------------
+NOVA Clean never fails silently anymore:
+- Desktop app crash log:  %ProgramData%\NovaClean\logs\ui-crash.log
+  (a fatal error also shows a dialog naming this file before exiting)
+- Service startup log:    %ProgramData%\NovaClean\logs\service-startup.log
+  (records every start, the engine path it found, and any failure)
+- Service event log:      %ProgramData%\NovaClean\events.jsonl
+If the engine binary is ever absent, the app says so honestly: scanning
+is unavailable, and the service never invents results.
 
 Honest capability notes
 -----------------------
