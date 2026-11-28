@@ -52,7 +52,7 @@ public sealed class SettingsViewModel : ViewModelBase
 
     public SettingsViewModel()
     {
-        RefreshCommand = new AsyncRelayCommand(LoadAsync, OnError);
+        RefreshCommand = new AsyncRelayCommand(delegate (object? _) { return LoadAsync(); }, OnError);
         AddExclusionCommand = new AsyncRelayCommand(async delegate
         {
             string path = NewExclusion.Trim();
