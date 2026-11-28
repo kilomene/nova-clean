@@ -50,7 +50,10 @@ pub enum UpdateError {
     BadFormat(String),
     BadSignature,
     Expired,
-    Rollback { manifest_counter: u64, applied_counter: u64 },
+    Rollback {
+        manifest_counter: u64,
+        applied_counter: u64,
+    },
     StagedFileMissing(String),
     StagedHashMismatch(String),
     UnsafePath(String),
@@ -92,12 +95,8 @@ pub fn parse_manifest(text: &str) -> Result<UpdateManifest, UpdateError> {
         let parts: Vec<&str> = line.split_whitespace().collect();
         match parts.first().copied() {
             Some("version") if parts.len() == 2 => version = Some(parts[1].to_string()),
-            Some("counter") if parts.len() == 2 => {
-                counter = parts[1].parse().ok()
-            }
-            Some("expires_unix_day") if parts.len() == 2 => {
-                expires = parts[1].parse().ok()
-            }
+            Some("counter") if parts.len() == 2 => counter = parts[1].parse().ok(),
+            Some("expires_unix_day") if parts.len() == 2 => expires = parts[1].parse().ok(),
             Some("file") if parts.len() == 4 => {
                 let path = parts[1];
                 if !validate_entry_path(path) {
@@ -126,10 +125,17 @@ pub fn parse_manifest(text: &str) -> Result<UpdateManifest, UpdateError> {
 /// by tests; the signing key never ships with the product).
 pub fn sign_manifest_body(body_without_signature: &str, key: &[u8]) -> String {
     let body = body_without_signature.trim_end_matches('\n');
-    format!("{body}\nsignature {}\n", to_hex(&hmac_sha256(key, body.as_bytes())))
+    format!(
+        "{body}\nsignature {}\n",
+        to_hex(&hmac_sha256(key, body.as_bytes()))
+    )
 }
 
-pub fn verify_manifest(m: &UpdateManifest, key: &[u8], today_unix_day: u64) -> Result<(), UpdateError> {
+pub fn verify_manifest(
+    m: &UpdateManifest,
+    key: &[u8],
+    today_unix_day: u64,
+) -> Result<(), UpdateError> {
     if today_unix_day > m.expires_unix_day {
         return Err(UpdateError::Expired);
     }
@@ -160,8 +166,11 @@ pub fn applied_counter(app_dir: &Path) -> u64 {
 
 fn write_state(app_dir: &Path, m: &UpdateManifest) -> Result<(), UpdateError> {
     let tmp = app_dir.join("update-state.txt.tmp");
-    std::fs::write(&tmp, format!("counter {}\nversion {}\n", m.counter, m.version))
-        .map_err(|e| UpdateError::Io(e.to_string()))?;
+    std::fs::write(
+        &tmp,
+        format!("counter {}\nversion {}\n", m.counter, m.version),
+    )
+    .map_err(|e| UpdateError::Io(e.to_string()))?;
     std::fs::rename(&tmp, state_path(app_dir)).map_err(|e| UpdateError::Io(e.to_string()))
 }
 
@@ -189,12 +198,16 @@ pub fn apply_update(
     verify_manifest(&m, key, today_unix_day)?;
     let applied = applied_counter(app_dir);
     if m.counter <= applied {
-        return Err(UpdateError::Rollback { manifest_counter: m.counter, applied_counter: applied });
+        return Err(UpdateError::Rollback {
+            manifest_counter: m.counter,
+            applied_counter: applied,
+        });
     }
     // Verify every staged file BEFORE applying anything.
     for (rel, (sha, size)) in &m.files {
         let staged = staging_dir.join(rel);
-        let bytes = std::fs::read(&staged).map_err(|_| UpdateError::StagedFileMissing(rel.clone()))?;
+        let bytes =
+            std::fs::read(&staged).map_err(|_| UpdateError::StagedFileMissing(rel.clone()))?;
         if bytes.len() as u64 != *size || &sha256_hex(&bytes) != sha {
             return Err(UpdateError::StagedHashMismatch(rel.clone()));
         }
@@ -308,10 +321,16 @@ mod tests {
         std::fs::write(app.join("engine.bin"), b"old-engine").unwrap();
         std::fs::write(staging.join("engine.bin"), b"new-engine-v2").unwrap();
         std::fs::write(staging.join("sigs.db"), b"sig-data").unwrap();
-        let m = manifest_for(&[("engine.bin", "new-engine-v2"), ("sigs.db", "sig-data")], 5);
+        let m = manifest_for(
+            &[("engine.bin", "new-engine-v2"), ("sigs.db", "sig-data")],
+            5,
+        );
         let v = apply_update(&app, &staging, &m, KEY, 100).unwrap();
         assert_eq!(v, "2026.11.5");
-        assert_eq!(std::fs::read(app.join("engine.bin")).unwrap(), b"new-engine-v2");
+        assert_eq!(
+            std::fs::read(app.join("engine.bin")).unwrap(),
+            b"new-engine-v2"
+        );
         assert_eq!(applied_counter(&app), 5);
         // Backup of the old file exists.
         assert_eq!(
@@ -355,7 +374,10 @@ mod tests {
         let (app, staging) = dirs("expiry");
         std::fs::write(staging.join("a.bin"), b"data").unwrap();
         let m = manifest_for(&[("a.bin", "data")], 3);
-        assert_eq!(apply_update(&app, &staging, &m, KEY, 30001), Err(UpdateError::Expired));
+        assert_eq!(
+            apply_update(&app, &staging, &m, KEY, 30001),
+            Err(UpdateError::Expired)
+        );
         apply_update(&app, &staging, &m, KEY, 100).unwrap();
         // Same counter again = rollback attempt.
         assert!(matches!(
@@ -380,7 +402,10 @@ mod tests {
         let _ = m;
         assert!(recover_interrupted(&app).unwrap());
         assert_eq!(std::fs::read(app.join("a.bin")).unwrap(), b"stable");
-        assert!(!recover_interrupted(&app).unwrap(), "second recover is a no-op");
+        assert!(
+            !recover_interrupted(&app).unwrap(),
+            "second recover is a no-op"
+        );
     }
 
     #[test]
