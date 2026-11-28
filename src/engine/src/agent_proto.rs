@@ -70,7 +70,12 @@ impl Default for AgentGate {
 
 impl AgentGate {
     pub fn new() -> Self {
-        Self { state: AgentState::Disabled, audit: Vec::new(), seq: 0, token_generation: 1 }
+        Self {
+            state: AgentState::Disabled,
+            audit: Vec::new(),
+            seq: 0,
+            token_generation: 1,
+        }
     }
     pub fn state(&self) -> &AgentState {
         &self.state
@@ -179,7 +184,9 @@ mod tests {
         let mut g = AgentGate::new();
         assert_eq!(g.state(), &AgentState::Disabled);
         assert_eq!(
-            g.apply(AgentEvent::ProposePlan { plan_id: "p1".into() }),
+            g.apply(AgentEvent::ProposePlan {
+                plan_id: "p1".into()
+            }),
             Err(AgentError::Disabled)
         );
     }
@@ -187,21 +194,39 @@ mod tests {
     #[test]
     fn execution_requires_owner_consent_for_that_plan() {
         let mut g = enabled();
-        g.apply(AgentEvent::ProposePlan { plan_id: "p1".into() }).unwrap();
+        g.apply(AgentEvent::ProposePlan {
+            plan_id: "p1".into(),
+        })
+        .unwrap();
         assert_eq!(
-            g.apply(AgentEvent::Execute { plan_id: "p1".into() }),
+            g.apply(AgentEvent::Execute {
+                plan_id: "p1".into()
+            }),
             Err(AgentError::ConsentRequired)
         );
         assert_eq!(
-            g.apply(AgentEvent::OwnerGrantConsent { plan_id: "other".into() }),
+            g.apply(AgentEvent::OwnerGrantConsent {
+                plan_id: "other".into()
+            }),
             Err(AgentError::PlanMismatch)
         );
-        g.apply(AgentEvent::OwnerGrantConsent { plan_id: "p1".into() }).unwrap();
-        g.apply(AgentEvent::Execute { plan_id: "p1".into() }).unwrap();
-        g.apply(AgentEvent::ExecutionFinished { plan_id: "p1".into() }).unwrap();
+        g.apply(AgentEvent::OwnerGrantConsent {
+            plan_id: "p1".into(),
+        })
+        .unwrap();
+        g.apply(AgentEvent::Execute {
+            plan_id: "p1".into(),
+        })
+        .unwrap();
+        g.apply(AgentEvent::ExecutionFinished {
+            plan_id: "p1".into(),
+        })
+        .unwrap();
         // Consent was consumed: a second execute needs a new proposal+consent.
         assert_eq!(
-            g.apply(AgentEvent::Execute { plan_id: "p1".into() }),
+            g.apply(AgentEvent::Execute {
+                plan_id: "p1".into()
+            }),
             Err(AgentError::ConsentRequired)
         );
     }
@@ -209,13 +234,21 @@ mod tests {
     #[test]
     fn kill_switch_clears_consent() {
         let mut g = enabled();
-        g.apply(AgentEvent::ProposePlan { plan_id: "p1".into() }).unwrap();
-        g.apply(AgentEvent::OwnerGrantConsent { plan_id: "p1".into() }).unwrap();
+        g.apply(AgentEvent::ProposePlan {
+            plan_id: "p1".into(),
+        })
+        .unwrap();
+        g.apply(AgentEvent::OwnerGrantConsent {
+            plan_id: "p1".into(),
+        })
+        .unwrap();
         g.apply(AgentEvent::OwnerDisable).unwrap();
         assert_eq!(g.state(), &AgentState::Disabled);
         g.apply(AgentEvent::OwnerEnable).unwrap();
         assert_eq!(
-            g.apply(AgentEvent::Execute { plan_id: "p1".into() }),
+            g.apply(AgentEvent::Execute {
+                plan_id: "p1".into()
+            }),
             Err(AgentError::ConsentRequired)
         );
     }
@@ -225,7 +258,10 @@ mod tests {
         let mut g = enabled();
         let gen = g.token_generation;
         assert!(g.session_valid(gen));
-        g.apply(AgentEvent::ProposePlan { plan_id: "p1".into() }).unwrap();
+        g.apply(AgentEvent::ProposePlan {
+            plan_id: "p1".into(),
+        })
+        .unwrap();
         g.apply(AgentEvent::RotateToken).unwrap();
         assert!(!g.session_valid(gen));
         assert_eq!(g.state(), &AgentState::EnabledIdle);
@@ -234,7 +270,9 @@ mod tests {
     #[test]
     fn every_transition_is_audited() {
         let mut g = enabled();
-        let _ = g.apply(AgentEvent::Execute { plan_id: "x".into() }); // rejected, still logged
+        let _ = g.apply(AgentEvent::Execute {
+            plan_id: "x".into(),
+        }); // rejected, still logged
         assert!(g.audit().len() >= 2);
         assert!(g.audit().iter().any(|a| !a.accepted));
         assert!(g.audit().iter().all(|a| a.seq > 0));
