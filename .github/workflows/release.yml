@@ -1,0 +1,30 @@
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: cargo test --manifest-path src/engine/Cargo.toml
+      - run: dotnet build src/desktop-ui/NovaClean.Desktop.csproj -c Release
+      - name: Checksum (unsigned development build — NOT code-signed)
+        shell: pwsh
+        run: |
+          Get-ChildItem src/desktop-ui/bin/Release -Recurse -Include *.exe,*.dll |
+            Get-FileHash -Algorithm SHA256 | Format-Table -AutoSize | Out-File checksums.txt
+          "UNSIGNED DEVELOPMENT BUILD - no code-signing certificate was used." | Out-File UNSIGNED.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: novaclean-windows-x64-unsigned
+          path: |
+            src/desktop-ui/bin/Release/**
+            checksums.txt
+            UNSIGNED.txt
