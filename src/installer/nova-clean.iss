@@ -8,10 +8,15 @@
 ; separate step that requires a real code-signing certificate held by Nova Inc.
 ;
 ; Installs: the COMPLETE self-contained publish payload staged by the
-; release workflow under ..\..\build\payload\ — desktop UI + Windows service
-; + every .NET runtime file they need (no pre-installed runtime is assumed),
-; with the Rust engine binary under {app}\engine. The engine is part of the
-; staged payload; if it were absent the service would honestly report
+; release workflow under ..\..\build\payload\ — desktop UI (payload root =
+; {app}) + the Windows service in its OWN pristine publish output under
+; {app}\service + every .NET runtime file they need (no pre-installed
+; runtime is assumed), with the Rust engine binary under
+; {app}\service\engine. The two publish outputs are NEVER merged into one
+; flat folder: the v0.1.1 bisection (CI run 46189721244) proved a flat
+; Copy-Item -Force merge corrupts same-named files between the outputs and
+; the desktop app dies instantly with FileNotFoundException 'WindowsBase'.
+; If the engine were absent the service would honestly report
 ; "engine unavailable".
 ;
 ; v0.1.0 POST-MORTEM: the 0.1.0 installer shipped only the two apphost stub
@@ -72,11 +77,13 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 
 [Files]
 ; The COMPLETE self-contained payload staged by the release workflow under
-; ..\..\build\payload\: desktop + service publish outputs merged into one
-; folder (app files land in {app}, the engine in {app}\engine via the
-; payload's own subfolder). Recursive on purpose — every runtime DLL,
-; runtimeconfig.json and deps.json the apps need is installed. The release
-; workflow asserts the payload is complete before ISCC ever runs.
+; ..\..\build\payload\: the desktop publish output at the root (lands in
+; {app}) and the service publish output in its own subfolder (lands in
+; {app}\service, engine in {app}\service\engine) — the two outputs are
+; never merged flat (see the header note). Recursive on purpose — every
+; runtime DLL, runtimeconfig.json and deps.json the apps need is
+; installed. The release workflow asserts the payload is complete before
+; ISCC ever runs.
 Source: "..\..\build\payload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "README-INSTALL.txt"; DestDir: "{app}"; Flags: ignoreversion
 
@@ -97,7 +104,7 @@ Name: "{autodesktop}\NOVA Clean"; Filename: "{app}\{#MyAppExeName}"; IconFilenam
 [Run]
 ; Register the Windows service (binPath quoted; start= auto) and set failure
 ; actions: restart after 5s, 15s, 60s, reset the failure counter daily.
-Filename: "{sys}\sc.exe"; Parameters: "create {#MyServiceName} binPath= ""{app}\{#MyServiceExeName}"" start= auto DisplayName= ""NOVA Clean Service"""; StatusMsg: "Registering the NOVA Clean service..."; Flags: runhidden waituntilterminated
+Filename: "{sys}\sc.exe"; Parameters: "create {#MyServiceName} binPath= ""{app}\service\{#MyServiceExeName}"" start= auto DisplayName= ""NOVA Clean Service"""; StatusMsg: "Registering the NOVA Clean service..."; Flags: runhidden waituntilterminated
 Filename: "{sys}\sc.exe"; Parameters: "failure {#MyServiceName} reset= 86400 actions= restart/5000/restart/15000/restart/60000"; Flags: runhidden waituntilterminated
 Filename: "{sys}\sc.exe"; Parameters: "description {#MyServiceName} ""NOVA Clean protection service: user-mode monitoring, scanning via the Rust engine, quarantine. No kernel driver."""; Flags: runhidden waituntilterminated
 Filename: "{sys}\sc.exe"; Parameters: "start {#MyServiceName}"; StatusMsg: "Starting the NOVA Clean service..."; Flags: runhidden waituntilterminated
