@@ -1,9 +1,59 @@
-# NOVA Clean — Completion Statement (v0.1.1)
+# NOVA Clean — Completion Statement (v0.1.2)
 
 Written 2026-11-28 at the close of the CI-green + scope A–E round;
-v0.1.1 correction added the same day (see below — it supersedes the
-v0.1.0 release claims wherever they conflict).
+v0.1.1 and v0.1.2 corrections added the same day (see below — they
+supersede the v0.1.0 release claims wherever they conflict).
 Everything below separates **verified** from **unverified** on purpose.
+
+## v0.1.2 correction — v0.1.1 opened but did not work (owner-found, real PC)
+
+The owner installed `NovaClean-Setup-0.1.1.exe` on his own Dell laptop
+(1366×768) and sent photographs of what he actually got:
+
+- **Every screen showed "NOVA Clean service is not reachable …
+  (Access to the path is denied.)"** Root cause: the named-pipe ACL
+  granted access only to the identity the *service* runs as
+  (LocalSystem) plus SYSTEM/Administrators. The desktop runs as the
+  logged-on user, who held no rights on the pipe at all. The v0.1.1
+  smoke gate proved the process stayed alive for 15 s — it never
+  proved the UI could talk to the service, so this shipped.
+  **Fix:** Authenticated Users now hold `ReadWrite` on the pipe
+  (SYSTEM/Administrators keep FullControl; Everyone/anonymous get
+  nothing). The fixed command set + validation remains the security
+  boundary, as documented in `docs/IPC_PROTOCOL.md`.
+- **Opening Scan Running crashed the app:**
+  `InvalidOperationException: A TwoWay or OneWayToSource binding cannot
+  work on the read-only property 'ProgressPercent'`. The crash dialog +
+  `ui-crash.log` worked exactly as designed — that is how the fault was
+  identified. **Fix:** `Mode=OneWay` on the binding, plus a whole-tree
+  audit of every XAML binding (the only other TwoWay-by-default
+  bindings — 8 toggles, 2 text boxes — all target public setters by
+  design; 1 fault found, 1 fixed).
+- **Layout broke at 1366×768:** dashboard cards clipped off the right
+  edge; window minimums (960×620 DIP) exceed that screen at 150%
+  scaling. **Fix:** 760×500 minimums, declared PerMonitorV2 DPI
+  awareness, star-grid stat tiles, wrapping scan tiles, scroll regions
+  on the two screens that lacked them, wrapping mono/audit text.
+- **Design fidelity (owner's FAULT 4):** the shipped UI used flat
+  vector glyphs and sparse screens, not the approved UI Kit v2 glass
+  language. **Fix:** a rendered glassmorphic PNG icon set is now the
+  primary iconography; the sidebar is one rigid aligned grid with a
+  painted selected state; cards/buttons/progress carry layered
+  gradients and soft shadows; Dashboard, Scan Center, Scan Running,
+  Protection and Updates gained the kit's content structure, populated
+  exclusively with live service data.
+- **The gate grew to cover all of it:** the installed app now runs a
+  hidden `--smoke-test` mode on the runner — IPC liveness, all 9
+  screens loaded against the live service, layout + sidebar assertions
+  at 1366×768, a real end-to-end scan (EICAR detected), a real
+  monitor-driven quarantine, and pixel-variance-verified full-window
+  screenshots of every screen (artifact
+  `nova-clean-0.1.2-screenshots`) for the owner's design review. The
+  release publishes only if every step passes.
+- **Status of the fix:** see the v0.1.2 release run linked in the
+  changelog-era note at the end of this file's 0.1.2 section in
+  CHANGELOG.md. Runtime on the owner's own PC is **to be re-proven by
+  his reinstall of 0.1.2** — not claimed here in advance.
 
 ## v0.1.1 correction — v0.1.0 could not start (owner-found, real PC)
 
