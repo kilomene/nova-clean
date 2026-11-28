@@ -4,27 +4,81 @@ on:
     tags: ['v*']
 permissions:
   contents: write
+
 jobs:
   build-windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      - run: cargo test --manifest-path src/engine/Cargo.toml
-      - run: dotnet build src/desktop-ui/NovaClean.Desktop.csproj -c Release
-      - name: Checksum (unsigned development build — NOT code-signed)
+
+      - name: Engine gates (fmt, clippy, tests)
+        run: |
+          cargo fmt --manifest-path src/engine/Cargo.toml -- --check
+          cargo clippy --manifest-path src/engine/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path src/engine/Cargo.toml
+
+      - name: Build engine (release)
+        run: cargo build --manifest-path src/engine/Cargo.toml --release
+
+      - name: Build desktop + service (release)
+        run: |
+          dotnet build src/desktop-ui/NovaClean.Desktop.csproj -c Release
+          dotnet build src/windows-service/NovaClean.Service.csproj -c Release
+
+      - name: Stage installer inputs (build\release)
         shell: pwsh
         run: |
-          Get-ChildItem src/desktop-ui/bin/Release -Recurse -Include *.exe,*.dll |
-            Get-FileHash -Algorithm SHA256 | Format-Table -AutoSize | Out-File checksums.txt
-          "UNSIGNED DEVELOPMENT BUILD - no code-signing certificate was used." | Out-File UNSIGNED.txt
+          New-Item -ItemType Directory -Force build\release | Out-Null
+          Copy-Item src\desktop-ui\bin\Release\net8.0-windows\NovaClean.exe build\release\
+          Copy-Item src\desktop-ui\bin\Release\net8.0-windows\NovaClean.Ipc.dll build\release\
+          Copy-Item src\windows-service\bin\Release\net8.0-windows\NovaCleanService.exe build\release\
+          Copy-Item src\engine\target\release\nova-clean-engine.exe build\release\
+
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) {
+            $iscc = (Get-Command ISCC.exe -ErrorAction Stop).Source
+          }
+          & $iscc "/Obuild\release" "src\installer\nova-clean.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          Get-ChildItem build\release\NovaClean-Setup-*.exe |
+            ForEach-Object { "INSTALLER: $($_.Name) $($_.Length) bytes" }
+
+      - name: Checksums (SHA256SUMS.txt via release-checksum.ps1)
+        shell: pwsh
+        run: .\src\installer\scripts\release-checksum.ps1 -ArtifactDir build\release
+
+      - name: Mark unsigned (honest labelling)
+        shell: pwsh
+        run: '"UNSIGNED DEVELOPMENT BUILD - no code-signing certificate was used." | Out-File build\release\UNSIGNED.txt'
+
       - uses: actions/upload-artifact@v4
         with:
-          name: novaclean-windows-x64-unsigned
-          path: |
-            src/desktop-ui/bin/Release/**
-            checksums.txt
-            UNSIGNED.txt
+          name: novaclean-release-windows-x64-unsigned
+          path: build/release/**
+
+      - name: Publish GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $installer = Get-ChildItem build\release\NovaClean-Setup-*.exe | Select-Object -First 1
+          if ($null -eq $installer) { throw "Installer exe not found in build\release" }
+          $notes = "NOVA Clean $tag - UNSIGNED development build (no code-signing certificate). Verify downloads with SHA256SUMS.txt. The installer registers the NOVA Clean Service (Automatic start, restart-on-failure recovery) and a per-user logon entry for the desktop app."
+          gh release create $tag --title "NOVA Clean $tag" --notes $notes $installer.FullName build\release\SHA256SUMS.txt build\release\UNSIGNED.txt
+          if ($LASTEXITCODE -ne 0) {
+            gh release upload $tag $installer.FullName build\release\SHA256SUMS.txt build\release\UNSIGNED.txt --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release publish failed" }
+          }
