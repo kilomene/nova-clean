@@ -238,3 +238,84 @@ public sealed class AgentGate
         }
     }
 }
+
+/// <summary>
+/// Paired agent sessions (Phase 9 tunnel milestone — pairing flow).
+///
+/// Pairing exchange: the agent presents the per-install pairing token ONCE
+/// to POST /agent/pair and receives a session token (32 random bytes, hex).
+/// Sessions live in memory only, expire after 24 hours, and are revoked in
+/// bulk by token rotation, the kill switch, or listener stop — a service
+/// restart also drops them, which fails safe. Validation is constant-time
+/// per candidate. Mirrors the Rust reference state machine
+/// (agent_proto.rs: pair / paired_session_valid / revocation on rotate and
+/// kill switch), whose integration test proves the flow's safety rules.
+/// </summary>
+public sealed class AgentSessionStore
+{
+    private sealed class Session
+    {
+        public string Token = "";
+        public DateTimeOffset ExpiresAtUtc;
+    }
+
+    private static readonly TimeSpan Lifetime = TimeSpan.FromHours(24);
+    private readonly object _lock = new object();
+    private readonly List<Session> _sessions = new List<Session>();
+
+    public string Issue()
+    {
+        string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        lock (_lock)
+        {
+            PruneLocked();
+            _sessions.Add(new Session { Token = token, ExpiresAtUtc = DateTimeOffset.UtcNow.Add(Lifetime) });
+        }
+        return token;
+    }
+
+    public DateTimeOffset? ExpiryOf(string token)
+    {
+        lock (_lock)
+        {
+            foreach (var s in _sessions)
+                if (FixedEquals(s.Token, token)) return s.ExpiresAtUtc;
+            return null;
+        }
+    }
+
+    public bool Validate(string? presented)
+    {
+        if (string.IsNullOrEmpty(presented)) return false;
+        lock (_lock)
+        {
+            PruneLocked();
+            foreach (var s in _sessions)
+                if (FixedEquals(s.Token, presented)) return true;
+            return false;
+        }
+    }
+
+    public int ActiveCount
+    {
+        get { lock (_lock) { PruneLocked(); return _sessions.Count; } }
+    }
+
+    public void RevokeAll()
+    {
+        lock (_lock) { _sessions.Clear(); }
+    }
+
+    private void PruneLocked()
+    {
+        var now = DateTimeOffset.UtcNow;
+        _sessions.RemoveAll(s => s.ExpiresAtUtc <= now);
+    }
+
+    private static bool FixedEquals(string a, string b)
+    {
+        byte[] x = Encoding.UTF8.GetBytes(a);
+        byte[] y = Encoding.UTF8.GetBytes(b);
+        return x.Length == y.Length && CryptographicOperations.FixedTimeEquals(x, y);
+    }
+}
