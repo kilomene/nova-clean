@@ -14,7 +14,28 @@ internal static class Program
     private static int Main(string[] args)
     {
         string dataDir = ResolveDataDir(args);
-        var core = new ServiceCore(dataDir);
+        ServiceCore core;
+        try
+        {
+            core = new ServiceCore(dataDir);
+        }
+        catch (Exception ex)
+        {
+            // Even component construction failing must leave a diagnosable
+            // trace in the state directory — never a silent dead service.
+            try
+            {
+                string logDir = Path.Combine(dataDir, "logs");
+                Directory.CreateDirectory(logDir);
+                File.AppendAllText(Path.Combine(logDir, "service-startup.log"),
+                    DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss zzz") +
+                    " SERVICE CONSTRUCTION FAILED: " + ex + "\n");
+            }
+            catch (Exception) { }
+            if (Environment.UserInteractive)
+                Console.WriteLine("NOVA Clean service failed during construction: " + ex.Message);
+            return 1;
+        }
         bool consoleMode = args.Contains("--console") || Environment.UserInteractive;
         if (consoleMode)
         {
@@ -22,7 +43,16 @@ internal static class Program
             Console.WriteLine("Real service core (IPC pipe + user-mode monitoring). Ctrl+C to stop.");
             using var stop = new ManualResetEventSlim(false);
             Console.CancelKeyPress += delegate (object? s, ConsoleCancelEventArgs e) { e.Cancel = true; stop.Set(); };
-            core.Start();
+            try
+            {
+                core.Start();
+            }
+            catch (Exception ex)
+            {
+                core.LogStartupFailure(ex);
+                Console.WriteLine("NOVA Clean service startup failed: " + ex.Message);
+                return 1;
+            }
             stop.Wait();
             core.Stop();
             return 0;
