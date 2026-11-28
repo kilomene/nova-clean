@@ -1,10 +1,15 @@
 # Agent Access — AGT-style remote agent operation for NOVA Clean
 
-Status: **foundation implemented** (Phase 9). The localhost Agent Deep-Clean
-API, the owner-approval gate, the audit log, the kill switch and the UI
-screen exist. The Cloudflare tunnel wiring is a later milestone — **no
-tunnel is configured or started by this build, and cloudflared is not
-bundled.**
+Status: **pairing + tunnel supervision implemented** (Phase 9, tunnel
+milestone). The localhost Agent Deep-Clean API, the pairing flow, the
+owner-approval gate, the audit log, the kill switch, the UI screen and
+the cloudflared supervisor all exist in code. **cloudflared is not
+bundled** and no tunnel exists until the owner does the one-time
+install-time setup in their own Cloudflare account (below) — until then
+the service honestly reports the tunnel as `not-configured` with the
+precise missing piece. The public hostname is **win-agt.novamail.store**
+(owner decision, 2026-11-28 — the flattened one-level scheme, like
+x-agt / watch-agt in the AGT system).
 
 ## Why
 
@@ -19,8 +24,9 @@ on the PC itself.
 
 ```
                  ┌──────────────────────── PC ────────────────────────┐
- agent ──► Cloudflare tunnel ──► cloudflared (optional, owner-enabled) │
- (Phoenix)        (later milestone)        │ loopback only            │
+ agent ──► Cloudflare tunnel ──► cloudflared (optional, owner-enabled, │
+ (Phoenix)   win-agt.novamail.store   service-supervised)              │
+                                           │ loopback only            │
                                            ▼                          │
                               Agent Deep-Clean API                    │
                               http://127.0.0.1:47821/                 │
@@ -43,7 +49,18 @@ Security invariants:
   never the named pipe, never any other local service.
 - **Tunnel off by default.** Agent Access itself is off by default
   (`agentAccessEnabled = false`); the HTTP listener does not start unless
-  the owner enables it and the kill switch is off.
+  the owner enables it and the kill switch is off. The tunnel supervisor
+  runs only when Agent Access AND `agentTunnelEnabled` are on and the
+  kill switch is off.
+- **Pairing before access.** An agent pairs once: `POST /agent/pair`
+  with the per-install token in the body returns a session token
+  (24-hour expiry, in-memory only). API auth then accepts the install
+  token or a live session token. Token rotation, the kill switch, or
+  listener stop revokes every session immediately. The pairing rules are
+  proven against the Rust reference state machine
+  (`agent_proto.rs` + `tests/agent_pairing_flow.rs`): pairing refused
+  while disabled, refused on a stale token generation, sessions expire,
+  revocation works.
 - **Per-install secret token** (32 random bytes, stored in the service
   data directory, never logged, never returned by any endpoint), compared
   in constant time. Rotation invalidates the old token immediately.
@@ -69,6 +86,7 @@ Security invariants:
 
 | Endpoint | Purpose |
 |---|---|
+| `POST /agent/pair` | Pairing exchange: body `{pairingToken}` → `{sessionToken, expiresAtUtc, hostname}` (the only route without a Bearer header; every attempt audited) |
 | `GET /agent/health` | Service + gate state |
 | `POST /agent/scan` | Start a deep (full) scan |
 | `GET /agent/scan/status` | Scan progress / results |
@@ -77,16 +95,35 @@ Security invariants:
 | `POST /agent/remediation/execute` | Execute **only** with owner consent for that plan id |
 | `POST /agent/quarantine/list|restore|delete` | Quarantine operations by opaque id |
 
-## What remains for the tunnel wiring milestone
+## Tunnel supervision (implemented)
 
-1. cloudflared as a documented *optional* installer component (not
-   bundled; downloaded by the owner or installed separately).
-2. Per-PC permanent hostname under `novamail.store`
-   (`<slug>-clean.novamail.store`, following the AGT one-level scheme so
-   the free wildcard certificate covers it), created only when the owner
-   enables the tunnel.
-3. Tunnel process supervision by the service (start/stop with the
-   kill switch), and a "Tunnel: connected" state in the UI replacing the
-   current honest "not configured (foundation build)" label.
-4. End-to-end test from an external network before the feature is ever
-   described as working remotely.
+`TunnelSupervisor` (service) reconciles a cloudflared child process
+with the owner's settings on every settings change:
+
+- Wanted only when Agent Access AND the tunnel are enabled and the kill
+  switch is off; stopping is immediate in all other states (the kill
+  switch stops the tunnel in the same IPC call).
+- Prerequisites are checked and reported verbatim: cloudflared binary
+  (app folder `cloudflared\`, then service data `tunnel\`, then PATH)
+  and `config.yml` in the service data `tunnel\` folder. Missing either
+  → state `not-configured` with the precise reason in `agent.status`
+  (`TunnelState` / `TunnelDetail`) and on the Agent Access screen.
+- Launch: `cloudflared tunnel --config <data>\tunnel\config.yml run`;
+  unexpected exits are audited, with at most 3 restarts per 10 minutes
+  before the state becomes `failed`. `running` means the process is
+  alive under supervision — edge reachability is not claimed.
+
+## What still needs the owner at install time (by design)
+
+1. **cloudflared itself** — an optional installer component, never
+   bundled; the owner installs Cloudflare's tool separately.
+2. **The Cloudflare side** — tunnel creation and the DNS record for
+   **win-agt.novamail.store**, in the owner's own Cloudflare account.
+   The app never creates DNS records or Cloudflare resources and holds
+   no Cloudflare credentials.
+3. **The tunnel config + credentials file** placed in
+   `%ProgramData%\NovaClean\tunnel\` (ingress:
+   `win-agt.novamail.store` → `http://127.0.0.1:47821`).
+4. **An end-to-end test from an external network** on a real PC before
+   remote operation is described as working — code, config and local
+   protocol proof are what this repository delivers.
