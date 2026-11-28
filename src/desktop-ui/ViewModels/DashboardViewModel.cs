@@ -43,7 +43,7 @@ public sealed class DashboardViewModel : ViewModelBase
         if (health == null || scan == null) return; // offline/preview state already set (preview fills below)
         ProtectionHeadline =
             !health.EngineAvailable ? "Engine not installed — scanning unavailable" :
-            health.Monitor.Running ? "Protected — user-mode monitoring active" :
+            health.Monitor.Running ? "Protected in background — monitoring + behaviour guard run in the service, whether or not this window is open" :
             health.ServiceState == "running" ? "Service running — real-time monitoring is off" :
             "Service state: " + health.ServiceState;
         EngineState = health.EngineAvailable
@@ -63,7 +63,7 @@ public sealed class DashboardViewModel : ViewModelBase
 
     protected override void ApplyPreviewData()
     {
-        ProtectionHeadline = "Protected — user-mode monitoring active (SAMPLE)";
+        ProtectionHeadline = "Protected in background — service-side monitoring active (SAMPLE)";
         EngineState = "Engine available (SAMPLE)";
         MonitorState = "User-mode monitoring ON (SAMPLE)";
         DefinitionsVersion = "SAMPLE-2026.11.28";
