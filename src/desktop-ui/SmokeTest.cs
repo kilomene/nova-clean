@@ -93,6 +93,24 @@ public static class SmokeTest
         public bool Passed { get; set; }
     }
 
+    private static string _progressPath = "";
+
+    /// <summary>Append one timestamped breadcrumb to smoke-progress.log next
+    /// to the result file. The third CI attempt ran the full 600s step
+    /// budget without finishing and left no trace of where it spent the
+    /// time; these breadcrumbs make any future stall diagnosable from the
+    /// uploaded evidence alone. Never throws.</summary>
+    private static void Progress(string stage)
+    {
+        try
+        {
+            if (_progressPath.Length == 0) return;
+            File.AppendAllText(_progressPath,
+                DateTimeOffset.Now.ToString("HH:mm:ss.fff") + " " + stage + "\n");
+        }
+        catch (Exception) { /* breadcrumbs must never take the run down */ }
+    }
+
     public static async Task<int> RunAsync(string[] args)
     {
         var result = new SmokeResult
@@ -102,6 +120,10 @@ public static class SmokeTest
         string outPath = ArgValue(args, "--smoke-out") ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
             "NovaClean", "logs", "smoke-result.json");
+        string? outDir = Path.GetDirectoryName(outPath);
+        _progressPath = outDir != null ? Path.Combine(outDir, "smoke-progress.log") : "";
+        try { if (_progressPath.Length > 0) File.WriteAllText(_progressPath, ""); } catch (Exception) { }
+        Progress("run started");
         string? scanDir = ArgValue(args, "--smoke-scan-dir");
         string? shotsDir = ArgValue(args, "--smoke-screenshots");
         var client = AppServices.Client;
@@ -120,6 +142,7 @@ public static class SmokeTest
             try
             {
                 health = await client.HealthAsync();
+                Progress("health ok: state=" + health.ServiceState + " engine=" + health.EngineAvailable);
                 result.ServiceConnected = true;
                 result.HealthServiceState = health.ServiceState;
                 result.HealthEngineAvailable = health.EngineAvailable;
@@ -139,6 +162,7 @@ public static class SmokeTest
                 Top = 0
             };
             window.Show();
+            Progress("window shown");
             await Task.Delay(700);
             result.WindowWidth = window.ActualWidth;
             result.WindowHeight = window.ActualHeight;
@@ -176,6 +200,7 @@ public static class SmokeTest
                 try
                 {
                     await client.StartScanAsync("custom", new[] { scanDir });
+                    Progress("scan started");
                 }
                 catch (Exception ex)
                 {
@@ -186,7 +211,7 @@ public static class SmokeTest
                 // Wait until the scan is genuinely underway, then refresh the
                 // view model so the screenshot shows real mid-scan progress.
                 bool midScan = false;
-                var scanDeadline = DateTime.UtcNow.AddSeconds(90);
+                var scanDeadline = DateTime.UtcNow.AddSeconds(60);
                 while (DateTime.UtcNow < scanDeadline)
                 {
                     var st = await client.ScanStatusAsync();
@@ -195,13 +220,14 @@ public static class SmokeTest
                     await Task.Delay(300);
                 }
                 result.ScanRunningCapturedMidScan = midScan;
+                Progress("mid-scan wait done: midScan=" + midScan);
                 await RefreshCurrentViewModel(mainVm);
                 await Task.Delay(300);
                 AddViewCheck(result, window, mainVm, "ScanRunning");
                 if (shotsDir != null)
                     result.Screenshots.Add(CaptureWindow(window, "ScanRunning", Path.Combine(shotsDir, "scan-running.png")));
                 // Poll to completion for the scan assertions.
-                var deadline = DateTime.UtcNow.AddSeconds(300);
+                var deadline = DateTime.UtcNow.AddSeconds(240);
                 ScanStatusResult? final = null;
                 while (DateTime.UtcNow < deadline)
                 {
@@ -209,6 +235,7 @@ public static class SmokeTest
                     if (final.State != "running") break;
                     await Task.Delay(1000);
                 }
+                Progress("scan poll done: state=" + (final?.State ?? "null"));
                 if (final != null)
                 {
                     result.ScanState = final.State;
@@ -224,6 +251,7 @@ public static class SmokeTest
                 await CaptureScreen(result, window, mainVm, "ScanRunning", shotsDir, "scan-running.png");
             }
 
+            Progress("scan-running screen done");
             await CaptureScreen(result, window, mainVm, "Threats", shotsDir, "threats.png");
 
             // ---- 5b. Quarantine: the seeded EICAR must be there by now ----
@@ -246,12 +274,14 @@ public static class SmokeTest
                     if (!result.QuarantineItemPresent) await Task.Delay(2000);
                 }
             }
+            Progress("quarantine poll done: present=" + result.QuarantineItemPresent);
             await CaptureScreen(result, window, mainVm, "Quarantine", shotsDir, "quarantine.png");
             await CaptureScreen(result, window, mainVm, "Protection", shotsDir, "protection.png");
             await CaptureScreen(result, window, mainVm, "Updates", shotsDir, "updates.png");
             await CaptureScreen(result, window, mainVm, "Settings", shotsDir, "settings.png");
             await CaptureScreen(result, window, mainVm, "AgentAccess", shotsDir, "agent-access.png");
 
+            Progress("all screens captured");
             // ---- 3b. Sidebar alignment invariants ----
             CheckSidebar(result, window);
 
@@ -326,6 +356,7 @@ public static class SmokeTest
         AddViewCheck(result, window, mainVm, name);
         if (shotsDir != null)
             result.Screenshots.Add(CaptureWindow(window, name, Path.Combine(shotsDir, file)));
+        Progress("screen done: " + name);
     }
 
     private static void AddViewCheck(SmokeResult result, MainWindow window, MainViewModel mainVm, string name)
