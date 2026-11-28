@@ -1,7 +1,45 @@
-# NOVA Clean — Completion Statement (v0.1.0 scope)
+# NOVA Clean — Completion Statement (v0.1.1)
 
-Written 2026-11-28 at the close of the CI-green + scope A–E round.
+Written 2026-11-28 at the close of the CI-green + scope A–E round;
+v0.1.1 correction added the same day (see below — it supersedes the
+v0.1.0 release claims wherever they conflict).
 Everything below separates **verified** from **unverified** on purpose.
+
+## v0.1.1 correction — v0.1.0 could not start (owner-found, real PC)
+
+The owner installed `NovaClean-Setup-0.1.0.exe` on a real Windows PC:
+installation "succeeded", but the app **never opened** — clicked
+repeatedly, nothing appeared. He was right, and the v0.1.0 release
+claims below were incomplete in a way that mattered:
+
+- **Root cause:** the release workflow staged only four files into the
+  installer — `NovaClean.exe`, `NovaCleanService.exe` (both thin
+  apphost stubs), `NovaClean.Ipc.dll` and the engine exe. The actual
+  program files — `NovaClean.dll`, `NovaCleanService.dll`, both
+  `runtimeconfig.json` and `deps.json` files — were never staged or
+  installed. The installed app lacked its own code and the .NET
+  runtime, and died instantly and silently on every launch. That is
+  also why the installer was only 2,315,371 bytes.
+- **What CI proved and did not prove:** the .NET code *compiles* in
+  CI (true, and still true). Nothing ever installed or launched the
+  0.1.0 payload — "compiled" was treated as "works", and it was not.
+- **Fix (0.1.1):** the release workflow publishes both apps
+  self-contained (`dotnet publish -r win-x64 --self-contained true`),
+  stages the COMPLETE publish outputs, and asserts in CI that
+  `NovaClean.dll`, `NovaClean.runtimeconfig.json`, `NovaClean.deps.json`,
+  `NovaCleanService.dll`, `NovaCleanService.runtimeconfig.json` and
+  `engine\nova-clean-engine.exe` are all in the payload — the build
+  fails otherwise. The installer installs the full payload recursively.
+- **No more silent failure:** the desktop app registers global
+  exception handlers from a static constructor; fatal errors are
+  logged to `%ProgramData%\NovaClean\logs\ui-crash.log` and shown in a
+  visible dialog naming that path before exit. The service traces every
+  start (incl. the resolved engine path) and every startup failure to
+  `%ProgramData%\NovaClean\logs\service-startup.log`.
+- **Status of the fix:** verified in CI (payload contents asserted,
+  installer built from the full payload). Runtime on a real Windows PC
+  is **to be re-proven by the owner's reinstall of 0.1.1** — that
+  proof is deliberately NOT claimed here in advance.
 
 ## What is functional
 
@@ -41,7 +79,7 @@ Everything below separates **verified** from **unverified** on purpose.
 
 ## What was verified, and how
 
-- **Rust**: `cargo test` — **97/97 passing** locally (library unit
+- **Rust**: `cargo test` — **98/98 passing** locally (library unit
   tests + integration suites incl. `attack_sims`,
   `disinfect_flow`, `agent_pairing_flow`, `offline_mode`);
   `cargo fmt --check` clean; `cargo clippy --all-targets -D warnings`
