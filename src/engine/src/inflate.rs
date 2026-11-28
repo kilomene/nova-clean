@@ -23,7 +23,12 @@ struct BitReader<'a> {
 }
 impl<'a> BitReader<'a> {
     fn new(data: &'a [u8]) -> Self {
-        Self { data, pos: 0, bitbuf: 0, bitcnt: 0 }
+        Self {
+            data,
+            pos: 0,
+            bitbuf: 0,
+            bitcnt: 0,
+        }
     }
     fn bits(&mut self, n: u32) -> Result<u32, InflateError> {
         while self.bitcnt < n {
@@ -137,8 +142,8 @@ fn inflate_block(
                 if dsym as usize >= 30 {
                     return Err(InflateError::BadDistance);
                 }
-                let distance =
-                    DIST_BASE[dsym as usize] as usize + br.bits(DIST_EXTRA[dsym as usize])? as usize;
+                let distance = DIST_BASE[dsym as usize] as usize
+                    + br.bits(DIST_EXTRA[dsym as usize])? as usize;
                 if distance == 0 || distance > out.len() {
                     return Err(InflateError::BadDistance);
                 }
@@ -290,7 +295,7 @@ pub fn unzlib(data: &[u8], max_out: usize) -> Result<Vec<u8>, InflateError> {
     }
     let cmf = data[0];
     let flg = data[1];
-    if cmf & 0x0F != 8 || ((cmf as u16) << 8 | flg as u16) % 31 != 0 || flg & 0x20 != 0 {
+    if cmf & 0x0F != 8 || !((cmf as u16) << 8 | flg as u16).is_multiple_of(31) || flg & 0x20 != 0 {
         return Err(InflateError::BadZlibHeader);
     }
     let out = inflate(&data[2..], max_out)?;
@@ -353,7 +358,8 @@ mod tests {
     }
     #[test]
     fn zlib_wrapper_and_adler() {
-        let z = hex("78dacb48cdc9c95728cf2fca49d151c80073fcfcc31c159c735213f314a122e44a0300d4351efd");
+        let z =
+            hex("78dacb48cdc9c95728cf2fca49d151c80073fcfcc31c159c735213f314a122e44a0300d4351efd");
         let out = unzlib(&z, 1 << 20).unwrap();
         assert_eq!(out.len(), 93);
         let mut bad = z.clone();
