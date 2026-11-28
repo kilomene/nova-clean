@@ -20,8 +20,11 @@ jobs:
       - name: Engine gates (fmt, clippy, tests)
         run: |
           cargo fmt --manifest-path src/engine/Cargo.toml -- --check
+          if ($LASTEXITCODE -ne 0) { throw "cargo fmt gate failed" }
           cargo clippy --manifest-path src/engine/Cargo.toml --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { throw "cargo clippy gate failed" }
           cargo test --manifest-path src/engine/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw "cargo test gate failed" }
 
       - name: Build engine (release)
         run: cargo build --manifest-path src/engine/Cargo.toml --release
@@ -29,7 +32,9 @@ jobs:
       - name: Publish desktop + service (self-contained win-x64)
         run: |
           dotnet publish src/desktop-ui/NovaClean.Desktop.csproj -c Release -r win-x64 --self-contained true -o build\publish\desktop
+          if ($LASTEXITCODE -ne 0) { throw "desktop publish failed - a multi-command pwsh step must not let a later command mask this" }
           dotnet publish src/windows-service/NovaClean.Service.csproj -c Release -r win-x64 --self-contained true -o build\publish\service
+          if ($LASTEXITCODE -ne 0) { throw "service publish failed" }
 
       - name: Stage installer payload (build\payload - COMPLETE publish outputs, NEVER merged flat)
         shell: pwsh
