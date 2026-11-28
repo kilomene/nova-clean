@@ -1,0 +1,151 @@
+using NovaClean.Ipc;
+
+namespace NovaClean.Service;
+
+/// <summary>
+/// Wires every service component together and owns start/stop ordering.
+/// Components: state store, event log, quarantine store, engine bridge,
+/// scan manager (+ scheduler), user-mode monitor, approval gate, agent token,
+/// agent audit log, named-pipe IPC server, localhost Agent API (Phase 9).
+/// </summary>
+public sealed class ServiceCore
+{
+    private readonly ManualResetEventSlim _stopSignal = new ManualResetEventSlim(false);
+    private IpcServer? _ipc;
+
+    public string DataDir { get; }
+    public StateStore State { get; }
+    public EventLog Log { get; }
+    public QuarantineStore Quarantine { get; }
+    public EngineBridge Engine { get; }
+    public ScanManager Scans { get; }
+    public UserModeMonitor Monitor { get; }
+    public AgentGate Gate { get; }
+    public AgentTokenStore Tokens { get; }
+    public AgentAuditLog AgentAudit { get; }
+    public AgentApiServer AgentApi { get; }
+
+    public ServiceCore(string dataDir)
+    {
+        DataDir = dataDir;
+        Directory.CreateDirectory(dataDir);
+        State = new StateStore(dataDir);
+        Log = new EventLog(dataDir);
+        Quarantine = new QuarantineStore(dataDir);
+        Engine = new EngineBridge(dataDir);
+        Scans = new ScanManager(Engine, Log, Quarantine, State);
+        Monitor = new UserModeMonitor(Log, State, Engine, Quarantine);
+        Gate = new AgentGate();
+        Tokens = new AgentTokenStore(dataDir);
+        AgentAudit = new AgentAuditLog(dataDir);
+        AgentApi = new AgentApiServer(this, Tokens, AgentAudit);
+    }
+
+    public void Start()
+    {
+        Log.Append("service", "NOVA Clean service starting. Engine: " + Engine.State + ".");
+        ApplySettingsSideEffects();
+        Scans.StartScheduler();
+        _ipc = new IpcServer(this);
+        _ipc.Start();
+        Log.Append("service", "NOVA Clean service running. IPC pipe: " + Protocol.PipeName + ".");
+    }
+
+    public void Stop()
+    {
+        try { _ipc?.Stop(); } catch (Exception) { }
+        try { AgentApi.Stop(); } catch (Exception) { }
+        try { Monitor.Stop(); } catch (Exception) { }
+        try { Scans.DisposeScheduler(); } catch (Exception) { }
+        Gate.Clear();
+        Log.Append("service", "NOVA Clean service stopped.");
+    }
+
+    public void RequestStop() { _stopSignal.Set(); }
+    public void WaitForStop() { _stopSignal.Wait(); }
+
+    /// <summary>Applies the live side effects of the current settings: monitor on/off, Agent API on/off.</summary>
+    public void ApplySettingsSideEffects()
+    {
+        var settings = State.GetSettings();
+        if (settings.RealTimeProtection && !Monitor.Running)
+            Monitor.Start();
+        else if (!settings.RealTimeProtection && Monitor.Running)
+            Monitor.Stop();
+        ReconcileAgentListener();
+    }
+
+    /// <summary>
+    /// The Agent API listener runs ONLY when the owner enabled Agent Access AND
+    /// the kill switch is not engaged. Default (disabled) = no listener at all.
+    /// </summary>
+    public void ReconcileAgentListener()
+    {
+        var settings = State.GetSettings();
+        bool shouldRun = settings.AgentAccessEnabled && !State.KillSwitchEngaged;
+        if (shouldRun && !AgentApi.IsRunning)
+        {
+            try { AgentApi.Start(); }
+            catch (Exception ex)
+            {
+                Log.Append("service", "Agent API listener failed to start: " + ex.Message);
+                AgentAudit.Append("denied", "SYSTEM", "/agent/listener", "Listener start failed: " + ex.Message);
+            }
+        }
+        else if (!shouldRun && AgentApi.IsRunning)
+        {
+            AgentApi.Stop();
+        }
+    }
+
+    public HealthResult BuildHealth()
+    {
+        var settings = State.GetSettings();
+        bool monitorIntended = settings.RealTimeProtection;
+        return new HealthResult
+        {
+            ServiceState = monitorIntended && !Monitor.Running ? "degraded" : "running",
+            ServiceVersion = "0.1.0",
+            ProtocolVersion = Protocol.Version,
+            EngineAvailable = Engine.Available,
+            EngineState = Engine.State,
+            EngineVersion = Engine.Version,
+            DefinitionsVersion = Engine.DefinitionsVersion,
+            Monitor = new MonitorState
+            {
+                Running = Monitor.Running,
+                Mode = "user-mode-filesystem-watcher",
+                WatchedFolders = Monitor.WatchedFolders,
+                DroppedEventCount = Monitor.DroppedCount
+            },
+            Guards = new GuardState
+            {
+                // The behavioural guard lives inside the user-mode monitor; it
+                // runs exactly when the monitor runs. No driver, no blocking.
+                RansomwareGuardRunning = Monitor.Running,
+                RansomwareGuardMode = "user-mode-behavioural",
+                RansomwareGuardNote = "User-mode observation only. NOVA Clean has no kernel driver and cannot block writes before they happen."
+            },
+            QuarantineCount = Quarantine.Count,
+            UtcNow = DateTimeOffset.UtcNow
+        };
+    }
+
+    public AgentStatusResult BuildAgentStatus()
+    {
+        var plan = Gate.CurrentPlan;
+        return new AgentStatusResult
+        {
+            Enabled = State.GetSettings().AgentAccessEnabled,
+            ListenerRunning = AgentApi.IsRunning,
+            BindAddress = "127.0.0.1",
+            Port = AgentApiServer.Port,
+            KillSwitchEngaged = State.KillSwitchEngaged,
+            PlanProposed = plan != null,
+            PendingPlanId = plan?.PlanId ?? "",
+            PendingPlanSummary = plan?.Summary ?? "",
+            ConsentGranted = Gate.ConsentGranted,
+            TunnelState = "not-configured"
+        };
+    }
+}
