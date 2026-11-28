@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Plain console project: ZERO NuGet packages. The Windows Service Control
+         Manager protocol is implemented by P/Invoke to advapi32.dll (see ScmHost.cs),
+         so no Microsoft.Extensions.Hosting.WindowsServices package is needed.
+         Run interactively (or with the console flag) it behaves as a plain console app. -->
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>NovaClean.Service</RootNamespace>
+    <AssemblyName>NovaCleanService</AssemblyName>
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ipc\NovaClean.Ipc.csproj" />
+  </ItemGroup>
+</Project>
