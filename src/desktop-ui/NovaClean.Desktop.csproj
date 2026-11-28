@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>NovaClean.Desktop</RootNamespace>
     <AssemblyName>NovaClean</AssemblyName>
-    <Version>0.1.1</Version>
+    <Version>0.1.2</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- Official app icon: BADGE variant (Osh's decision, 2026-11-28) — Nova logo + emerald/gold shield badge, bottom-right. -->
     <ApplicationIcon>Assets\nova-clean.ico</ApplicationIcon>
@@ -19,5 +19,15 @@
     <Resource Include="Assets\nova-clean.ico"/>
     <Resource Include="Assets\nova-clean-icon-badge-square.png"/>
     <Resource Include="Assets\nova-clean-icon-badge.png"/>
+    <!-- The rendered glass icon set (v0.1.2): primary UI iconography. -->
+    <Resource Include="Assets\icons\icon-dashboard.png"/>
+    <Resource Include="Assets\icons\icon-scan.png"/>
+    <Resource Include="Assets\icons\icon-play.png"/>
+    <Resource Include="Assets\icons\icon-threat.png"/>
+    <Resource Include="Assets\icons\icon-quarantine.png"/>
+    <Resource Include="Assets\icons\icon-shield.png"/>
+    <Resource Include="Assets\icons\icon-update.png"/>
+    <Resource Include="Assets\icons\icon-agent.png"/>
+    <Resource Include="Assets\icons\icon-settings.png"/>
   </ItemGroup>
 </Project>
