@@ -5,7 +5,7 @@
   <ScrollViewer VerticalScrollBarVisibility="Auto">
     <StackPanel Margin="{StaticResource Nova.Padding.Page}">
       <TextBlock Text="Agent Access" Style="{StaticResource Nova.Text.Display}"/>
-      <TextBlock Text="Foundation build. A localhost-only API (127.0.0.1:47821) lets an authorized agent request deep cleans and propose remediation. Remediation executes ONLY with your approval here — the agent can never approve its own plan." Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,6,0,0"/>
+      <TextBlock Text="A localhost-only API (127.0.0.1:47821) lets a paired agent request deep cleans and propose remediation; the optional Cloudflare tunnel (win-agt.novamail.store) can expose it under your control. Remediation executes ONLY with your approval here — the agent can never approve its own plan." Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,6,0,0"/>
       <Border Style="{StaticResource Nova.Card}" Margin="0,12,0,0" Background="{StaticResource Nova.Red}"
               Visibility="{Binding IsOffline, Converter={StaticResource BoolToVis}}">
         <TextBlock Text="{Binding StatusMessage}" Style="{StaticResource Nova.Text.Body}" Foreground="White"/>
@@ -20,6 +20,11 @@
           </StackPanel>
           <TextBlock Text="{Binding ListenerState}" Style="{StaticResource Nova.Text.Body}" Margin="0,14,0,0"/>
           <TextBlock Text="{Binding TunnelState}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,6,0,0"/>
+          <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+            <TextBlock Text="Cloudflare tunnel (win-agt.novamail.store)" Style="{StaticResource Nova.Text.Body}" VerticalAlignment="Center"/>
+            <ToggleButton Style="{StaticResource Nova.Toggle}" IsChecked="{Binding TunnelEnabled}" Margin="16,0,0,0" VerticalAlignment="Center"/>
+          </StackPanel>
+          <TextBlock Text="Off by default. When on, the service supervises a locally installed cloudflared (optional component, never bundled) so an agent can reach this PC through the tunnel. DNS and tunnel credentials are set up once at install time." Style="{StaticResource Nova.Text.Caption}" Margin="0,6,0,0"/>
           <TextBlock Text="Off by default. The listener does not start until you enable it. Every API request — allowed or denied — is written to the audit log." Style="{StaticResource Nova.Text.Caption}" Margin="0,8,0,0"/>
         </StackPanel>
       </Border>
