@@ -62,7 +62,10 @@ public sealed class IpcServer
             NamedPipeServerStream? server = null;
             try
             {
-                server = new NamedPipeServerStream(Protocol.PipeName, PipeDirection.InOut, 1,
+                // NamedPipeServerStreamAcl.Create is the .NET (Core) way to pass a
+                // PipeSecurity; the PipeSecurity constructor overload exists only
+                // on .NET Framework.
+                server = NamedPipeServerStreamAcl.Create(Protocol.PipeName, PipeDirection.InOut, 1,
                     PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, security);
                 await server.WaitForConnectionAsync(ct).ConfigureAwait(false);
                 await ServeSession(server, ct).ConfigureAwait(false);
@@ -257,6 +260,18 @@ public sealed class IpcServer
                     if (settings.AgentAccessEnabled)
                         _core.State.KillSwitchEngaged = false; // owner re-enabling in Settings is the only way back from a kill switch
                     break;
+                case "bootScanEnabled": settings.BootScanEnabled = RequireBool(pair.Key, pair.Value); break;
+                case "agentTunnelEnabled": settings.AgentTunnelEnabled = RequireBool(pair.Key, pair.Value); break;
+                case "agentTunnelHostname":
+                    {
+                        string v = RequireString(pair.Key, pair.Value).Trim();
+                        if (v.Length < 4 || v.Length > 253 || !v.Contains('.') || v.Contains("://") ||
+                            v.Any(ch => !(char.IsLetterOrDigit(ch) || ch == '.' || ch == '-')))
+                            throw new RequestException(ErrorCodes.InvalidField,
+                                "agentTunnelHostname must be a plain hostname like win-agt.novamail.store (no scheme, no path).");
+                        settings.AgentTunnelHostname = v;
+                        break;
+                    }
                 case "scheduledScanTime":
                     {
                         string v = RequireString(pair.Key, pair.Value);
@@ -365,11 +380,13 @@ public sealed class IpcServer
     private AgentStatusResult HandleAgentKillSwitch()
     {
         _core.Gate.Clear();
+        _core.Sessions.RevokeAll();
         _core.State.KillSwitchEngaged = true;
         var settings = _core.State.GetSettings();
         settings.AgentAccessEnabled = false;
         _core.State.SaveSettings(settings);
         _core.ReconcileAgentListener();
+        _core.ReconcileTunnel(); // kill switch also stops the tunnel, immediately
         _core.AgentAudit.Append("executed", "IPC", "agent.killswitch",
             "Owner engaged the Agent Access kill switch from the local UI: plan+consent cleared, listener stopped, Agent Access disabled.");
         _core.Log.Append("service", "Agent Access kill switch engaged by owner.");
@@ -379,6 +396,7 @@ public sealed class IpcServer
     private AgentStatusResult HandleAgentRotateToken()
     {
         _core.Tokens.Rotate(); // old token invalid from this moment
+        _core.Sessions.RevokeAll(); // paired sessions were issued under the old token
         _core.AgentAudit.Append("executed", "IPC", "agent.rotateToken",
             "Owner rotated the Agent API token from the local UI. The previous token is invalid.");
         _core.Log.Append("service", "Agent Access token rotated by owner.");
