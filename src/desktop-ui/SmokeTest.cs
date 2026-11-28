@@ -106,6 +106,13 @@ public static class SmokeTest
         string? shotsDir = ArgValue(args, "--smoke-screenshots");
         var client = AppServices.Client;
 
+        // Preliminary result, written BEFORE anything risky: if the process
+        // dies hard later (the first CI attempt vanished without a trace),
+        // this file still exists and says so, and the workflow uploads it.
+        result.Errors.Add("smoke run started; this preliminary result is overwritten on completion — if you are reading it, the app died before finishing");
+        WriteResult(outPath, result);
+        result.Errors.Clear();
+
         try
         {
             // ---- 1. IPC liveness (the v0.1.1 pipe-ACL fault dies here) ----
@@ -266,17 +273,24 @@ public static class SmokeTest
             (shotsDir == null || (result.Screenshots.Count == 9 && result.Screenshots.All(s => s.Ok))) &&
             !result.CrashLogPresent;
 
+        if (!WriteResult(outPath, result))
+            return 3; // cannot even report — treat as infrastructure failure
+        return result.Passed ? 0 : 2;
+    }
+
+    private static bool WriteResult(string outPath, SmokeResult result)
+    {
         try
         {
             string? dir = Path.GetDirectoryName(outPath);
             if (dir != null) Directory.CreateDirectory(dir);
             File.WriteAllText(outPath, JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
+            return true;
         }
         catch (Exception)
         {
-            return 3; // cannot even report — treat as infrastructure failure
+            return false;
         }
-        return result.Passed ? 0 : 2;
     }
 
     // ---------------- helpers ----------------
