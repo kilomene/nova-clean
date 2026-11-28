@@ -1,4 +1,4 @@
-NOVA Clean 0.1.1 — install notes
+NOVA Clean 0.1.2 — install notes
 ================================
 
 Publisher: Nova Inc
@@ -17,7 +17,10 @@ What gets installed
 The app and service are SELF-CONTAINED: the .NET 8 runtime they need is
 installed alongside them in this folder. No separate runtime download is
 required. (0.1.0 shipped without the apps' own DLLs and could not start;
-0.1.1 fixes that — see the changelog.)
+0.1.1 fixed that. 0.1.2 fixes what the owner found next on a real PC:
+the desktop was denied access to the service pipe, the Scan Running
+screen crashed on a binding, and the layout overflowed a 1366x768
+screen — see the changelog.)
 
 If anything fails to start
 --------------------------
