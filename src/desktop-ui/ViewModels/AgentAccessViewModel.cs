@@ -47,7 +47,7 @@ public sealed class AgentAccessViewModel : ViewModelBase
 
     public AgentAccessViewModel()
     {
-        RefreshCommand = new AsyncRelayCommand(LoadAsync, OnError);
+        RefreshCommand = new AsyncRelayCommand(delegate (object? _) { return LoadAsync(); }, OnError);
         ApproveCommand = new AsyncRelayCommand(async delegate
         {
             if (!HasPendingPlan) { StatusMessage = "There is no pending plan to approve."; return; }
