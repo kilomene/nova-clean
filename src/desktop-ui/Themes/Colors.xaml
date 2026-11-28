@@ -1,0 +1,45 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- NOVA Clean colour tokens. Views reference these keys only; never hard-code hex in a view. -->
+  <Color x:Key="Nova.Color.Background">#0B0D10</Color>
+  <Color x:Key="Nova.Color.Surface">#12151A</Color>
+  <Color x:Key="Nova.Color.SurfaceRaised">#1A1E25</Color>
+  <Color x:Key="Nova.Color.SurfaceMuted">#0E1116</Color>
+  <Color x:Key="Nova.Color.Border">#262C36</Color>
+  <Color x:Key="Nova.Color.BorderStrong">#343C49</Color>
+  <Color x:Key="Nova.Color.TextPrimary">#F2F4F7</Color>
+  <Color x:Key="Nova.Color.TextSecondary">#A7B0BE</Color>
+  <Color x:Key="Nova.Color.TextMuted">#6E7887</Color>
+  <Color x:Key="Nova.Color.Emerald">#22C07A</Color>
+  <Color x:Key="Nova.Color.EmeraldDark">#178A57</Color>
+  <Color x:Key="Nova.Color.Gold">#C9A227</Color>
+  <Color x:Key="Nova.Color.Red">#E5484D</Color>
+  <Color x:Key="Nova.Color.RedDark">#B3272E</Color>
+  <Color x:Key="Nova.Color.Orange">#F0763A</Color>
+  <Color x:Key="Nova.Color.Amber">#E8A13A</Color>
+  <Color x:Key="Nova.Color.Yellow">#D8C84A</Color>
+  <Color x:Key="Nova.Color.Blue">#4C8DFF</Color>
+
+  <SolidColorBrush x:Key="Nova.Background" Color="{StaticResource Nova.Color.Background}"/>
+  <SolidColorBrush x:Key="Nova.Surface" Color="{StaticResource Nova.Color.Surface}"/>
+  <SolidColorBrush x:Key="Nova.SurfaceRaised" Color="{StaticResource Nova.Color.SurfaceRaised}"/>
+  <SolidColorBrush x:Key="Nova.SurfaceMuted" Color="{StaticResource Nova.Color.SurfaceMuted}"/>
+  <SolidColorBrush x:Key="Nova.Border" Color="{StaticResource Nova.Color.Border}"/>
+  <SolidColorBrush x:Key="Nova.BorderStrong" Color="{StaticResource Nova.Color.BorderStrong}"/>
+  <SolidColorBrush x:Key="Nova.TextPrimary" Color="{StaticResource Nova.Color.TextPrimary}"/>
+  <SolidColorBrush x:Key="Nova.TextSecondary" Color="{StaticResource Nova.Color.TextSecondary}"/>
+  <SolidColorBrush x:Key="Nova.TextMuted" Color="{StaticResource Nova.Color.TextMuted}"/>
+  <SolidColorBrush x:Key="Nova.Emerald" Color="{StaticResource Nova.Color.Emerald}"/>
+  <SolidColorBrush x:Key="Nova.EmeraldDark" Color="{StaticResource Nova.Color.EmeraldDark}"/>
+  <SolidColorBrush x:Key="Nova.Gold" Color="{StaticResource Nova.Color.Gold}"/>
+  <SolidColorBrush x:Key="Nova.Red" Color="{StaticResource Nova.Color.Red}"/>
+  <SolidColorBrush x:Key="Nova.RedDark" Color="{StaticResource Nova.Color.RedDark}"/>
+  <SolidColorBrush x:Key="Nova.Blue" Color="{StaticResource Nova.Color.Blue}"/>
+
+  <!-- Severity brushes: always paired with a text label, never colour alone. -->
+  <SolidColorBrush x:Key="Nova.Severity.Critical" Color="{StaticResource Nova.Color.Red}"/>
+  <SolidColorBrush x:Key="Nova.Severity.High" Color="{StaticResource Nova.Color.Orange}"/>
+  <SolidColorBrush x:Key="Nova.Severity.Medium" Color="{StaticResource Nova.Color.Amber}"/>
+  <SolidColorBrush x:Key="Nova.Severity.Low" Color="{StaticResource Nova.Color.Yellow}"/>
+  <SolidColorBrush x:Key="Nova.Severity.Clean" Color="{StaticResource Nova.Color.Emerald}"/>
+</ResourceDictionary>
