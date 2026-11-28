@@ -95,8 +95,19 @@ public partial class App : Application
     private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
         ReportFatal("UI thread", e.Exception);
-        e.Handled = true; // the dialog was shown; we shut down ourselves, deliberately
-        Shutdown(-1);
+        e.Handled = true; // the error was logged (and shown, outside smoke mode)
+        if (SmokeMode)
+        {
+            // Smoke mode must REPORT, not die: the first v0.1.2 CI attempt
+            // exited in ~1s with no smoke-result.json at all, because this
+            // handler shut the app down while the smoke driver was still
+            // mid-run. The crash log's existence fails the gate honestly
+            // (CrashLogPresent), and the driver now gets to finish and
+            // write its structured result.
+            WriteStartupTrace("smoke mode: dispatcher exception logged, smoke run continues to report");
+            return;
+        }
+        Shutdown(-1); // normal mode: we shut down ourselves, deliberately
     }
 
     private static void OnAppDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)
