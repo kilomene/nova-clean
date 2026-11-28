@@ -17,7 +17,7 @@ public sealed class QuarantineViewModel : ViewModelBase
 
     public QuarantineViewModel()
     {
-        RefreshCommand = new AsyncRelayCommand(LoadAsync, OnError);
+        RefreshCommand = new AsyncRelayCommand(delegate (object? _) { return LoadAsync(); }, OnError);
         RestoreCommand = new AsyncRelayCommand(async delegate (object? p)
         {
             if (p is not QuarantineItemDto item) return;
