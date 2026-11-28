@@ -57,13 +57,68 @@ Everything below separates **verified** from **unverified** on purpose.
   remediated to **traces remaining: 0** (unrelated entries survive);
   shadow-copy/recovery sabotage, encrypt-burst and fileless-script
   fixtures all detected.
-- **CI**: GitHub Actions `build`, `test` and `security-audit`
-  workflows green on the final head — the runs on the commit
-  containing this file are the verification of record (the .NET code
-  compiles **only** there; it cannot be compiled on the Linux build
-  VM). The release workflow produces the installer from tag `v0.1.0`.
+- **CI**: GitHub Actions green on head `f346bdf` — build
+  [46175024865](https://github.com/kilomene/nova-clean/actions/runs/46175024865),
+  test
+  [46175024738](https://github.com/kilomene/nova-clean/actions/runs/46175024738),
+  security-audit
+  [46175024753](https://github.com/kilomene/nova-clean/actions/runs/46175024753)
+  (the .NET code compiles **only** there; it cannot be compiled on
+  the Linux build VM). Local Rust total at that head: **98/98 tests**.
+  The release workflow ran green from tag `v0.1.0` (same commit):
+  run
+  [46175307563](https://github.com/kilomene/nova-clean/actions/runs/46175307563),
+  artifact `novaclean-release-windows-x64-unsigned`, and a published
+  GitHub release carrying **NovaClean-Setup-0.1.0.exe (2,315,371
+  bytes)**, SHA256SUMS.txt and UNSIGNED.txt —
+  https://github.com/kilomene/nova-clean/releases/tag/v0.1.0
 - **Repository integrity**: remote tree diffed against the local tree
   after every push — 0 missing / 0 extra / 0 hash differences.
+
+## NO-FAKE audit (2026-11-28, all 9 screens)
+
+Every control on every screen was traced XAML binding → ViewModel
+command → IPC client method → IpcServer dispatch → service/engine
+implementation. Method: full source read of all 9 ViewModels, all
+XAML, all code-behind, the IPC dispatch switch, and the service
+implementations behind them.
+
+| Screen | Control | Real backend it calls | Verified how |
+|---|---|---|---|
+| Dashboard | Refresh | IPC `health` + `scan.status` → ServiceCore.BuildHealth / ScanManager.Status | Source trace; headline/monitor/engine/quarantine text all built from the returned DTOs |
+| Dashboard | Go to Scan Center | Shell navigation only (no data claim) | Source trace |
+| Scan Center | Quick / Full / Custom scan tiles | IPC `scan.start` → ScanManager → per-file EngineBridge → `nova-clean-engine scan-file` | Source trace; engine verdict path covered by Rust tests |
+| Scan Center | Add/Remove folder | Real `OpenFolderDialog` (code-behind) + local list; paths sent with `scan.start` | Source trace |
+| Scan Center | Cancel | IPC `scan.cancel` → ScanManager.Cancel | Source trace |
+| Scan Running | Progress bar + counts | Polled IPC `scan.status` (1 s timer): FilesScanned / FilesTotal from real directory enumeration | Source trace — no timer-generated progress anywhere |
+| Scan Running | Cancel / Back | IPC `scan.cancel` / navigation | Source trace |
+| Protection | Real-time toggle | IPC `settings.set realTimeProtection` → StateStore persist + monitor start/stop side effect | Source trace into ServiceCore.ApplySettingsSideEffects |
+| Protection | Refresh + status texts | IPC `health` (monitor running, watched folders, guard state + note) | Source trace |
+| Threats | Refresh + list | IPC `scan.status` detections; fallback IPC `events.list` (detection) | Source trace. **Fix made:** event-derived rows previously hard-coded severity "high" — the event log carries no severity; now shown as "not reported" |
+| Quarantine | Restore / Delete (+ owner confirm dialogs) | IPC `quarantine.restore` / `quarantine.delete` → QuarantineStore (real files; restore refuses overwrite) | Source trace |
+| Quarantine | Refresh + list | IPC `quarantine.list` → store index on disk | Source trace |
+| Updates | Check for updates | IPC `updates.check` → ServiceCore.CheckUpdates → EngineBridge `verify-update` → Rust HMAC manifest verification | **Wired in this audit** (was an honest "not wired" message before): Rust integration test `engine_verify_update` proves valid accepted, tampered + wrong-key rejected through the actual binary; .NET side compiles in CI, runtime on Windows UNVERIFIED |
+| Updates | Refresh + versions | IPC `health` (engine/definitions versions) | Source trace |
+| Agent Access | Enable toggle | IPC `settings.set agentAccessEnabled` → listener start/stop reconcile | Source trace |
+| Agent Access | Tunnel toggle | IPC `settings.set agentTunnelEnabled` → TunnelSupervisor.Reconcile | Source trace |
+| Agent Access | Approve / Revoke plan | IPC `agent.consent` → AgentGate (consent is single-use, plan-bound) | Source trace; gate rules also proven in Rust agent_proto tests |
+| Agent Access | Kill switch | IPC `agent.killswitch` → gate clear + listener stop + tunnel stop + session revoke | Source trace |
+| Agent Access | Rotate token | IPC `agent.rotateToken` → token file regenerated, sessions revoked | Source trace |
+| Agent Access | Audit list + states | IPC `agent.status` / `agent.audit` → append-only audit log on disk | Source trace |
+| Settings | All toggles (protection, scheduled scan, boot scan, cloud reputation) | IPC `settings.set` allow-listed keys → persisted StateStore + side effects | Source trace |
+| Settings | Scheduled time, exclusions add/remove | IPC `settings.set scheduledScanTime` / `exclusions` (validated) | Source trace |
+| Settings | Design Preview toggle | **Local UI only — never sent to the service. Default OFF.** Sample data appears only when a service call fails AND the owner turned this on; window title + banner + status line all say DESIGN PREVIEW and sample rows are labelled (SAMPLE) | Source trace of AppServices (default `false`), ViewModelBase.TryServiceAsync (preview data only on the failure path), MainViewModel (title/banner) |
+
+**Removed during the audit:** `UiKitShowcase` — an unreachable window
+full of inert buttons (e.g. a "Run Quick Scan" button wired to
+nothing). Deleted; the design reference lives in the UI-kit artifact,
+not in the shipped app.
+
+**Audit verdict:** no stub, placeholder, hard-coded status, fake
+progress or dead button remains in the 9 screens. Runtime behaviour
+of the .NET paths on a real Windows machine remains UNVERIFIED (no
+Windows PC in this environment) — compile-verified in CI and
+source-traced, as labelled per row.
 
 ## Honest limits (not verified / not implemented)
 
