@@ -14,7 +14,7 @@
       <Border Style="{StaticResource Nova.Card.Raised}" Margin="0,16,0,0">
         <StackPanel>
           <StackPanel Orientation="Horizontal">
-            <Border Style="{StaticResource Nova.GlassTile}"><Grid><Ellipse Fill="{StaticResource Nova.GlassHighlight}" Width="18" Height="9" VerticalAlignment="Top" Margin="0,3,0,0"/><Path Style="{StaticResource Nova.IconGlyph}" Data="{StaticResource Icon.Agent}"/></Grid></Border>
+            <Image Style="{StaticResource Nova.Icon.Card}" Source="pack://application:,,,/Assets/icons/icon-agent.png"/>
             <TextBlock Text="Agent Access" Style="{StaticResource Nova.Text.Heading}" Margin="14,0,0,0" VerticalAlignment="Center"/>
             <ToggleButton Style="{StaticResource Nova.Toggle}" IsChecked="{Binding Enabled}" Margin="16,0,0,0" VerticalAlignment="Center"/>
           </StackPanel>
@@ -48,13 +48,18 @@
           <ItemsControl ItemsSource="{Binding AuditEntries}" Margin="0,10,0,0">
             <ItemsControl.ItemTemplate>
               <DataTemplate>
-                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                  <TextBlock Text="{Binding AtUtc}" Style="{StaticResource Nova.Text.Mono}"/>
-                  <TextBlock Text="{Binding Outcome}" Style="{StaticResource Nova.Text.Mono}" Margin="10,0,0,0"/>
-                  <TextBlock Text="{Binding Method}" Style="{StaticResource Nova.Text.Mono}" Margin="10,0,0,0"/>
-                  <TextBlock Text="{Binding Path}" Style="{StaticResource Nova.Text.Mono}" Margin="10,0,0,0"/>
-                  <TextBlock Text="{Binding Detail}" Style="{StaticResource Nova.Text.Caption}" Margin="10,0,0,0"/>
-                </StackPanel>
+                <Grid Margin="0,0,0,4">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="170"/><ColumnDefinition Width="70"/>
+                    <ColumnDefinition Width="52"/><ColumnDefinition Width="150"/>
+                    <ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Text="{Binding AtUtc}" Style="{StaticResource Nova.Text.Mono}"/>
+                  <TextBlock Grid.Column="1" Text="{Binding Outcome}" Style="{StaticResource Nova.Text.Mono}"/>
+                  <TextBlock Grid.Column="2" Text="{Binding Method}" Style="{StaticResource Nova.Text.Mono}"/>
+                  <TextBlock Grid.Column="3" Text="{Binding Path}" Style="{StaticResource Nova.Text.Mono}"/>
+                  <TextBlock Grid.Column="4" Text="{Binding Detail}" Style="{StaticResource Nova.Text.Caption}"/>
+                </Grid>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
