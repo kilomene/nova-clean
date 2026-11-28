@@ -1,0 +1,53 @@
+<UserControl x:Class="NovaClean.Desktop.Views.DashboardView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="{StaticResource Nova.Background}">
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <StackPanel Margin="{StaticResource Nova.Padding.Page}">
+      <TextBlock Text="Dashboard" Style="{StaticResource Nova.Text.Display}"/>
+      <Border Style="{StaticResource Nova.Card}" Margin="0,12,0,0" Background="{StaticResource Nova.Red}"
+              Visibility="{Binding IsOffline, Converter={StaticResource BoolToVis}}">
+        <TextBlock Text="{Binding StatusMessage}" Style="{StaticResource Nova.Text.Body}" Foreground="White"/>
+      </Border>
+      <Border Style="{StaticResource Nova.Card}" Margin="0,12,0,0"
+              Visibility="{Binding IsPreview, Converter={StaticResource BoolToVis}}">
+        <TextBlock Text="{Binding StatusMessage}" Style="{StaticResource Nova.Text.Body}"/>
+      </Border>
+
+      <Border Style="{StaticResource Nova.Card.Raised}" Margin="0,16,0,0">
+        <StackPanel>
+          <StackPanel Orientation="Horizontal">
+            <Border Style="{StaticResource Nova.GlassTile}"><Grid><Ellipse Fill="{StaticResource Nova.GlassHighlight}" Width="18" Height="9" VerticalAlignment="Top" Margin="0,3,0,0"/><Path Style="{StaticResource Nova.IconGlyph}" Data="{StaticResource Icon.Shield}"/></Grid></Border>
+            <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
+              <TextBlock Text="{Binding ProtectionHeadline}" Style="{StaticResource Nova.Text.Title}"/>
+              <TextBlock Text="{Binding MonitorState}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,4,0,0"/>
+            </StackPanel>
+          </StackPanel>
+          <Border Style="{StaticResource Nova.Divider}"/>
+          <TextBlock Text="{Binding EngineState}" Style="{StaticResource Nova.Text.Body}"/>
+          <TextBlock Text="{Binding LastScanSummary}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,6,0,0"/>
+          <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+            <Button Content="Open Scan Center" Style="{StaticResource Nova.Button.Primary}" Command="{Binding GoScanCommand}" Margin="0,0,8,0"/>
+            <Button Content="Refresh" Style="{StaticResource Nova.Button.Secondary}" Command="{Binding RefreshCommand}"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+        <Border Style="{StaticResource Nova.Card}" Width="300" Margin="0,0,12,0">
+          <StackPanel>
+            <TextBlock Text="Quarantine" Style="{StaticResource Nova.Text.Heading}"/>
+            <TextBlock Text="{Binding QuarantineSummary}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,6,0,0"/>
+          </StackPanel>
+        </Border>
+        <Border Style="{StaticResource Nova.Card}" Width="300">
+          <StackPanel>
+            <TextBlock Text="Definitions" Style="{StaticResource Nova.Text.Heading}"/>
+            <TextBlock Text="{Binding DefinitionsVersion}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,6,0,0"/>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+      <TextBlock Text="{Binding StatusMessage}" Style="{StaticResource Nova.Text.Caption}" Margin="0,16,0,0"/>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>
