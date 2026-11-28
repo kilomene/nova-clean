@@ -55,16 +55,18 @@ fn main() -> ExitCode {
                 .unwrap_or_else(|| path.clone());
             let r = scan_bytes(&bytes, &name);
             let (verdict, severity) = match r.verdict {
-                Verdict::ConfirmedMalware => ("malicious", r.severity.map(|s| s.as_str().to_string()).unwrap_or_else(|| "high".to_string())),
+                Verdict::ConfirmedMalware => (
+                    "malicious",
+                    r.severity
+                        .map(|s| s.as_str().to_string())
+                        .unwrap_or_else(|| "high".to_string()),
+                ),
                 Verdict::HighSuspicion => ("suspicious", "high".to_string()),
                 Verdict::MediumSuspicion => ("suspicious", "medium".to_string()),
                 Verdict::LowAnomaly => ("suspicious", "low".to_string()),
                 Verdict::Clean | Verdict::Unknown => ("clean", String::new()),
             };
-            let mut detail = format!(
-                "sha256={} score={}",
-                r.sha256, r.heuristic.score
-            );
+            let mut detail = format!("sha256={} score={}", r.sha256, r.heuristic.score);
             if let Some(m) = &r.detection_method {
                 detail.push_str(&format!(" method={m}"));
             }
