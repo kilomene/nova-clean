@@ -11,6 +11,9 @@ public sealed class UpdatesViewModel : ViewModelBase
     private string _checkResult = "No update check has been run in this session.";
     public string CheckResult { get => _checkResult; private set => Set(ref _checkResult, value); }
 
+    private string _serviceVersion = "—";
+    public string ServiceVersion { get => _serviceVersion; private set => Set(ref _serviceVersion, value); }
+
     public AsyncRelayCommand CheckCommand { get; }
     public AsyncRelayCommand RefreshCommand { get; }
 
@@ -29,11 +32,14 @@ public sealed class UpdatesViewModel : ViewModelBase
                 ? (health.EngineVersion.Length > 0 ? health.EngineVersion : "Available (version not reported)")
                 : "Not installed — " + health.EngineState;
             DefinitionsVersion = health.DefinitionsVersion.Length > 0 ? health.DefinitionsVersion : "Not reported";
+            ServiceVersion = (health.ServiceVersion.Length > 0 ? "v" + health.ServiceVersion : "—") +
+                " · state: " + health.ServiceState + " · protocol " + health.ProtocolVersion;
         });
         if (IsPreview)
         {
             EngineVersion = "0.1.0 (SAMPLE)";
             DefinitionsVersion = "SAMPLE-2026.11.28";
+            ServiceVersion = "v0.1.2 · state: running · protocol 1 (SAMPLE)";
         }
     }
 
