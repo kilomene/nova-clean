@@ -89,14 +89,19 @@ pub fn is_archive(bytes: &[u8]) -> Option<&'static str> {
 }
 
 fn u16le(b: &[u8], off: usize) -> Option<u16> {
-    b.get(off..off + 2).map(|s| u16::from_le_bytes([s[0], s[1]]))
+    b.get(off..off + 2)
+        .map(|s| u16::from_le_bytes([s[0], s[1]]))
 }
 fn u32le(b: &[u8], off: usize) -> Option<u32> {
-    b.get(off..off + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+    b.get(off..off + 4)
+        .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
 }
 
 pub fn extract_zip(bytes: &[u8], limits: &ArchiveLimits) -> ArchiveReport {
-    let mut rep = ArchiveReport { format: "zip".into(), ..Default::default() };
+    let mut rep = ArchiveReport {
+        format: "zip".into(),
+        ..Default::default()
+    };
     let mut pos = 0usize;
     let mut total = 0usize;
     while pos + 4 <= bytes.len() {
@@ -146,7 +151,8 @@ pub fn extract_zip(bytes: &[u8], limits: &ArchiveLimits) -> ArchiveReport {
                         match inflate::inflate(comp, cap) {
                             Ok(d) => entry.data = d,
                             Err(inflate::InflateError::OutputLimitExceeded) => {
-                                entry.status = EntryStatus::LimitExceeded("decompressed size limit".into());
+                                entry.status =
+                                    EntryStatus::LimitExceeded("decompressed size limit".into());
                             }
                             Err(e) => entry.status = EntryStatus::Error(format!("deflate: {e:?}")),
                         }
@@ -181,9 +187,7 @@ fn parse_octal(b: &[u8]) -> u64 {
     for &c in b {
         if (b'0'..=b'7').contains(&c) {
             v = v * 8 + (c - b'0') as u64;
-        } else if c != 0 && c != b' ' {
-            break;
-        } else if v > 0 {
+        } else if (c != 0 && c != b' ') || v > 0 {
             break;
         }
     }
@@ -191,7 +195,10 @@ fn parse_octal(b: &[u8]) -> u64 {
 }
 
 pub fn extract_tar(bytes: &[u8], limits: &ArchiveLimits) -> ArchiveReport {
-    let mut rep = ArchiveReport { format: "tar".into(), ..Default::default() };
+    let mut rep = ArchiveReport {
+        format: "tar".into(),
+        ..Default::default()
+    };
     let mut pos = 0usize;
     let mut total = 0usize;
     while pos + 512 <= bytes.len() {
@@ -235,7 +242,10 @@ pub fn extract_tar(bytes: &[u8], limits: &ArchiveLimits) -> ArchiveReport {
 }
 
 pub fn extract_gzip(bytes: &[u8], limits: &ArchiveLimits) -> ArchiveReport {
-    let mut rep = ArchiveReport { format: "gzip".into(), ..Default::default() };
+    let mut rep = ArchiveReport {
+        format: "gzip".into(),
+        ..Default::default()
+    };
     if bytes.len() < 18 || bytes[0] != 0x1f || bytes[1] != 0x8b || bytes[2] != 8 {
         rep.error = Some("bad gzip header".into());
         return rep;
@@ -300,7 +310,7 @@ pub fn extract_gzip(bytes: &[u8], limits: &ArchiveLimits) -> ArchiveReport {
         }
         Err(e) => entry.status = EntryStatus::Error(format!("deflate: {e:?}")),
     }
-    if bytes.len() > 0 && rep.total_decompressed > 0 {
+    if !bytes.is_empty() && rep.total_decompressed > 0 {
         let ratio = rep.total_decompressed as f64 / bytes.len() as f64;
         if ratio > limits.max_ratio {
             rep.bomb_suspected = true;
@@ -324,7 +334,10 @@ mod tests {
     use super::*;
 
     fn hex(s: &str) -> Vec<u8> {
-        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
     }
 
     /// Build a stored-method ZIP in memory.
@@ -360,7 +373,11 @@ mod tests {
     }
     #[test]
     fn zip_traversal_rejected() {
-        let z = make_zip(&[("../evil.exe", 0, b"MZ"), ("C:\\evil.exe", 0, b"MZ"), ("ok.txt", 0, b"fine")]);
+        let z = make_zip(&[
+            ("../evil.exe", 0, b"MZ"),
+            ("C:\\evil.exe", 0, b"MZ"),
+            ("ok.txt", 0, b"fine"),
+        ]);
         let rep = extract_zip(&z, &ArchiveLimits::default());
         assert_eq!(rep.entries[0].status, EntryStatus::RejectedPath);
         assert_eq!(rep.entries[1].status, EntryStatus::RejectedPath);
@@ -424,15 +441,20 @@ mod tests {
     #[test]
     fn ratio_bomb_flagged_and_capped() {
         // Highly compressible: 50,400 bytes in a 229-byte zlib stream inside gzip-like ratio.
-        let mut limits = ArchiveLimits::default();
-        limits.max_total_decompressed = 4096;
+        let limits = ArchiveLimits {
+            max_total_decompressed: 4096,
+            ..Default::default()
+        };
         let gz_body = hex("edcbc71182501400c03b55bc0a1873e883064001f3571453f5d2810dec79678b5d1db77ebf3946d5a5d7259af48e437fbede233deb2e1e039fcaef27b6a9cd63349e4c67f3c572b5ce0acff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff33ccff3febe1f");
         let mut gz = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255];
         gz.extend_from_slice(&gz_body);
         gz.extend_from_slice(&0u32.to_le_bytes());
         gz.extend_from_slice(&50400u32.to_le_bytes());
         let rep = extract_gzip(&gz, &limits);
-        assert!(matches!(rep.entries[0].status, EntryStatus::LimitExceeded(_)));
+        assert!(matches!(
+            rep.entries[0].status,
+            EntryStatus::LimitExceeded(_)
+        ));
     }
     #[test]
     fn path_validation_rules() {
