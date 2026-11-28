@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Plain net8.0 (not -windows) so both the Windows service (net8.0-windows)
+         and the WPF desktop app (net8.0-windows) can reference one contract.
+         Framework-only: System.IO.Pipes + System.Text.Json, zero NuGet packages. -->
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>NovaClean.Ipc</RootNamespace>
+    <AssemblyName>NovaClean.Ipc</AssemblyName>
+  </PropertyGroup>
+</Project>
