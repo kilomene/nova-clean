@@ -154,7 +154,25 @@ jobs:
           "Launched NovaClean.exe, PID $($proc.Id). Waiting 15 seconds..."
           Start-Sleep -Seconds 15
           $proc.Refresh()
-          if ($proc.HasExited) { throw "NovaClean.exe EXITED within 15 seconds (exit code $($proc.ExitCode)) - startup crash" }
+          $exited = $proc.HasExited
+          $exitCode = if ($exited) { $proc.ExitCode } else { 0 }
+          # EVIDENCE BEFORE ASSERTIONS (v0.1.1 first run lesson: the step threw
+          # on HasExited before ever printing the crash log, and the actual
+          # exception was lost with the runner). Dump everything first.
+          "===== ui-startup.log (breadcrumbs) ====="
+          $traceLog = Join-Path $env:ProgramData "NovaClean\logs\ui-startup.log"
+          if (Test-Path $traceLog) { Get-Content $traceLog | Write-Host } else { "(no ui-startup.log)" }
+          "===== ui-crash.log ====="
+          if (Test-Path $crashLog) { Get-Content $crashLog | Write-Host } else { "(no ui-crash.log)" }
+          "===== Windows Event Log (.NET Runtime / Application Error, last 20 min) ====="
+          try {
+            $ev = Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-20)} -ErrorAction Stop |
+              Where-Object { $_.ProviderName -in @('.NET Runtime', 'Application Error', 'Windows Error Reporting') -and $_.Message -match 'NovaClean' }
+            if ($ev) { $ev | ForEach-Object { "EVT $($_.TimeCreated) $($_.ProviderName) Id=$($_.Id)"; $_.Message; "" } }
+            else { "(no matching events)" }
+          } catch { "event log query failed: $($_.Exception.Message)" }
+          "===== assertions ====="
+          if ($exited) { throw "NovaClean.exe EXITED within 15 seconds (exit code $exitCode) - startup crash (evidence above)" }
           "NovaClean.exe is still alive after 15s."
           # Best-effort screenshot: CI runners are usually a non-interactive
           # session, so capture may fail or be blank. Non-gating by design;
@@ -185,6 +203,20 @@ jobs:
           name: novaclean-smoke-evidence
           path: build/smoke/**
           if-no-files-found: ignore
+
+      - name: "SMOKE evidence dump (always): app + service logs from ProgramData"
+        if: always()
+        shell: pwsh
+        run: |
+          $logs = Join-Path $env:ProgramData "NovaClean\logs"
+          if (Test-Path $logs) {
+            Get-ChildItem $logs -File | ForEach-Object {
+              "===== $($_.Name) ====="
+              Get-Content $_.FullName -Tail 60 | Write-Host
+            }
+          } else { "No ProgramData\NovaClean\logs directory." }
+          $events = Join-Path $env:ProgramData "NovaClean\events.jsonl"
+          if (Test-Path $events) { "===== events.jsonl (tail) ====="; Get-Content $events -Tail 15 | Write-Host }
 
       - name: "SMOKE cleanup: uninstall + remove service (always)"
         if: always()
