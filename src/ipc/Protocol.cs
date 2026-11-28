@@ -66,7 +66,10 @@ public static class Protocol
         "scheduledScanTime",    // string - "HH:mm" 24-hour local time
         "cloudReputation",       // bool   - recorded preference; no cloud lookup is performed by the service itself
         "exclusions",           // string[] - paths excluded from scheduled/monitor event handling
-        "agentAccessEnabled"    // bool   - Phase 9: localhost Agent API listener runs only when true (default false)
+        "agentAccessEnabled",   // bool   - Phase 9: localhost Agent API listener runs only when true (default false)
+        "bootScanEnabled",      // bool   - run one quick scan when the service starts (default false)
+        "agentTunnelEnabled",   // bool   - Phase 9: Cloudflare tunnel supervisor runs only when true AND Agent Access is on (default false)
+        "agentTunnelHostname"   // string - public tunnel hostname (default win-agt.novamail.store); DNS is an install-time owner action
     };
 }
 
