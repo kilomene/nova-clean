@@ -41,14 +41,20 @@ pub fn analyse(bytes: &[u8], file_name: &str) -> HeuristicReport {
     let mut add = |cond: bool, name: &str, pts: u32| {
         if cond {
             r.score += pts;
-            r.findings.push(Finding { indicator: name.into(), points: pts });
+            r.findings.push(Finding {
+                indicator: name.into(),
+                points: pts,
+            });
         }
     };
 
     // Filename traits.
     add(
-        lower.ends_with(".exe") && bytes.starts_with(b"MZ")
-            && crate::pe::parse_pe(bytes).map(|p| p.is_none()).unwrap_or(true),
+        lower.ends_with(".exe")
+            && bytes.starts_with(b"MZ")
+            && crate::pe::parse_pe(bytes)
+                .map(|p| p.is_none())
+                .unwrap_or(true),
         "extension_claims_executable_but_pe_invalid",
         25,
     );
@@ -76,20 +82,50 @@ pub fn analyse(bytes: &[u8], file_name: &str) -> HeuristicReport {
 
     // Deep PE structure.
     if let Ok(Some(pe)) = crate::pe::parse_pe(bytes) {
-        let has_import = |names: &[&str]| names.iter().any(|n| pe.imported_functions.iter().any(|f| f == n));
-        let has_all = |names: &[&str]| names.iter().all(|n| pe.imported_functions.iter().any(|f| f == n));
+        let has_import = |names: &[&str]| {
+            names
+                .iter()
+                .any(|n| pe.imported_functions.iter().any(|f| f == n))
+        };
+        let has_all = |names: &[&str]| {
+            names
+                .iter()
+                .all(|n| pe.imported_functions.iter().any(|f| f == n))
+        };
         add(pe.sections.iter().any(|s| s.rwx()), "pe_section_rwx", 30);
         add(
-            pe.sections.iter().any(|s| s.raw_size >= 4096 && s.entropy > 7.2),
+            pe.sections
+                .iter()
+                .any(|s| s.raw_size >= 4096 && s.entropy > 7.2),
             "pe_section_high_entropy_packed_or_encrypted",
             15,
         );
-        add(pe.sections.iter().any(|s| s.name.is_empty()), "pe_section_unnamed", 8);
+        add(
+            pe.sections.iter().any(|s| s.name.is_empty()),
+            "pe_section_unnamed",
+            8,
+        );
         add(pe.entry_in_rwx_section, "pe_entry_point_in_rwx_section", 25);
-        add(pe.entry_in_last_section && pe.sections.len() > 1, "pe_entry_point_in_last_section", 10);
-        add(pe.overlay_size > 65_536, "pe_large_overlay_appended_data", 12);
-        add(pe.overlay_size > 0 && pe.overlay_size <= 65_536, "pe_overlay_present", 4);
-        add(has_all(&INJECTION_IMPORTS) || has_all(&INJECTION_IMPORTS_ALT), "imports_process_injection_combo", 35);
+        add(
+            pe.entry_in_last_section && pe.sections.len() > 1,
+            "pe_entry_point_in_last_section",
+            10,
+        );
+        add(
+            pe.overlay_size > 65_536,
+            "pe_large_overlay_appended_data",
+            12,
+        );
+        add(
+            pe.overlay_size > 0 && pe.overlay_size <= 65_536,
+            "pe_overlay_present",
+            4,
+        );
+        add(
+            has_all(&INJECTION_IMPORTS) || has_all(&INJECTION_IMPORTS_ALT),
+            "imports_process_injection_combo",
+            35,
+        );
         add(
             has_import(&DOWNLOAD_IMPORTS) && has_import(&EXEC_IMPORTS),
             "imports_download_and_execute_combo",
@@ -100,9 +136,15 @@ pub fn analyse(bytes: &[u8], file_name: &str) -> HeuristicReport {
             "imports_persistence_and_download_combo",
             15,
         );
-        add(has_import(&KEYLOG_IMPORTS), "imports_input_capture_apis", 15);
         add(
-            pe.imported_functions.is_empty() && pe.ordinal_import_count == 0 && pe.sections.len() > 0,
+            has_import(&KEYLOG_IMPORTS),
+            "imports_input_capture_apis",
+            15,
+        );
+        add(
+            pe.imported_functions.is_empty()
+                && pe.ordinal_import_count == 0
+                && !pe.sections.is_empty(),
             "pe_no_imports_atypical",
             10,
         );
@@ -112,7 +154,9 @@ pub fn analyse(bytes: &[u8], file_name: &str) -> HeuristicReport {
             6,
         );
         add(
-            pe.sections.iter().any(|s| s.virtual_size > 0 && s.raw_size == 0 && s.executable()),
+            pe.sections
+                .iter()
+                .any(|s| s.virtual_size > 0 && s.raw_size == 0 && s.executable()),
             "pe_executable_section_with_no_raw_data",
             12,
         );
@@ -139,7 +183,12 @@ mod tests {
         let rep = analyse(&v, "app.exe");
         // One named import (CreateThread), no bad traits: only possible small
         // points are unsigned/no-resources (+6). Must stay in LowAnomaly.
-        assert!(rep.score < 20, "score {} findings {:?}", rep.score, rep.findings);
+        assert!(
+            rep.score < 20,
+            "score {} findings {:?}",
+            rep.score,
+            rep.findings
+        );
     }
     #[test]
     fn rwx_section_flagged() {
@@ -149,6 +198,9 @@ mod tests {
         let rep = analyse(&v, "app.exe");
         let names: Vec<&str> = rep.findings.iter().map(|f| f.indicator.as_str()).collect();
         assert!(names.contains(&"pe_section_rwx"), "findings: {names:?}");
-        assert!(names.contains(&"pe_entry_point_in_rwx_section"), "findings: {names:?}");
+        assert!(
+            names.contains(&"pe_entry_point_in_rwx_section"),
+            "findings: {names:?}"
+        );
     }
 }
