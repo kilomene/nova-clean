@@ -2,6 +2,45 @@
 
 All notable changes to NOVA Clean are documented here.
 
+## [0.1.1] — 2026-11-28 — the build that actually starts
+
+### Fixed — CRITICAL: v0.1.0 could not start after installation
+- **Root cause (found by the owner, on a real PC):** the 0.1.0 release
+  workflow staged only four files into the installer — the two apphost
+  stub .exe files, NovaClean.Ipc.dll and the engine. The actual program
+  files (`NovaClean.dll`, `NovaCleanService.dll`, both
+  `runtimeconfig.json` and `deps.json` files) were never staged or
+  installed, so the installed app literally lacked its own code and died
+  instantly, silently, on every launch. (It is also why the 0.1.0
+  installer was only ~2.3 MB.)
+- **Fix:** the release workflow now runs `dotnet publish -c Release
+  -r win-x64 --self-contained true` for the desktop app and the service
+  and stages the COMPLETE publish outputs into the installer payload —
+  no pre-installed .NET runtime is assumed on the owner's PC. A CI
+  assertion step fails the build unless `NovaClean.dll`,
+  `NovaClean.runtimeconfig.json`, `NovaClean.deps.json`,
+  `NovaCleanService.dll`, `NovaCleanService.runtimeconfig.json` and
+  `engine\nova-clean-engine.exe` are all present in the payload.
+  The Inno script installs the full payload recursively.
+
+### Added — no more silent failure
+- **Desktop app:** global exception handling registered from a static
+  constructor (DispatcherUnhandledException + AppDomain.UnhandledException
+  + TaskScheduler.UnobservedTaskException). Fatal errors are written,
+  timestamped, to `%ProgramData%\NovaClean\logs\ui-crash.log` and shown
+  in a visible error dialog naming that log path before the app exits.
+- **Service:** every start writes `%ProgramData%\NovaClean\logs\service-startup.log`
+  (data dir, resolved engine path, success/failure with the exception);
+  SCM and console startup failures are logged there instead of being
+  swallowed, and construction failures leave the same trace.
+
+### Notes
+- The installer is substantially larger than 0.1.0 — that is the
+  self-contained .NET runtime, and it is correct and expected.
+- Runtime on a real Windows PC is **to be re-proven by the owner's
+  reinstall of 0.1.1**; v0.1.0's "installed but never opens" state is
+  exactly what this release fixes.
+
 ## [Unreleased]
 
 ### Added — CI-green round 2 (2026-11-28)
