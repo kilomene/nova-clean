@@ -234,7 +234,10 @@ public sealed class ServiceCore
         return new HealthResult
         {
             ServiceState = monitorIntended && !Monitor.Running ? "degraded" : "running",
-            ServiceVersion = "0.1.1",
+            // The service reports its OWN assembly version — a hardcoded
+            // literal here still said "0.1.1" in the 0.1.2 build (caught
+            // by the v0.1.2 smoke screenshot's Service tile).
+            ServiceVersion = typeof(ServiceCore).Assembly.GetName().Version?.ToString(3) ?? "0.0.0",
             ProtocolVersion = Protocol.Version,
             EngineAvailable = Engine.Available,
             EngineState = Engine.State,
