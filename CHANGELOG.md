@@ -140,6 +140,17 @@ engine EICAR, normal-launch aliveness) all remain.
   same partial-apply shape and is fixed the same way. (3) The service
   reported its version as a hardcoded "0.1.1" literal — it now reports
   its own assembly version.
+- **Sixth attempt — the gate passed and 0.1.2 published; the delivery
+  screenshot review then caught one more real defect, and the release
+  was withdrawn and re-published with the fix rather than shipped
+  knowingly broken:** the red offline banner stayed visible over live
+  data (reading "Live data from the NOVA Clean service." on red)
+  because `IsOffline`/`IsPreview` are computed from `ServiceState` but
+  nothing ever raised their change notifications — the banner binding
+  evaluated once, at first render, while the state was still the
+  initial "Offline". `ViewModelBase.ServiceState` now raises both
+  notifications, and the smoke gate asserts per screen that no
+  Nova.Red banner is visible while a view model reports Online.
 
 ## [0.1.1] — 2026-11-28 — the build that actually starts
 
