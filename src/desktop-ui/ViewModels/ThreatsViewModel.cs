@@ -34,7 +34,7 @@ public sealed class ThreatsViewModel : ViewModelBase
                     {
                         Name = e.Message,
                         Path = e.Path,
-                        Severity = "high",
+                        Severity = "not reported", // the event log carries no severity; never invent one
                         Detail = "From the service event log.",
                         DetectedAtUtc = e.AtUtc
                     });
