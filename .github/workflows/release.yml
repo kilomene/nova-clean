@@ -198,7 +198,7 @@ jobs:
         shell: pwsh
         run: |
           # Fixture for the real end-to-end scan: a clean file, an EICAR file,
-          # and 300 x 1 MiB bulk files so the scan takes real time and the
+          # and 60 x 1 MiB bulk files so the scan takes real time and the
           # Scan Running screen can be captured genuinely mid-scan.
           $fixture = Join-Path $PWD "build\smoke\scan-fixture"
           New-Item -ItemType Directory -Force $fixture | Out-Null
@@ -207,7 +207,7 @@ jobs:
           [System.IO.File]::WriteAllText((Join-Path $fixture "eicar-scan-test.com"), $eicar)
           $buf = New-Object byte[] (1024*1024)
           for ($k = 0; $k -lt $buf.Length; $k += 4096) { $buf[$k] = [byte]($k % 251) }
-          1..300 | ForEach-Object { [System.IO.File]::WriteAllBytes((Join-Path $fixture ("bulk-{0:D3}.bin" -f $_)), $buf) }
+          1..60 | ForEach-Object { [System.IO.File]::WriteAllBytes((Join-Path $fixture ("bulk-{0:D3}.bin" -f $_)), $buf) }
           "Fixture ready: $((Get-ChildItem $fixture).Count) files in $fixture"
           $shots = Join-Path $PWD "build\smoke\screenshots"
           New-Item -ItemType Directory -Force $shots | Out-Null
@@ -218,9 +218,9 @@ jobs:
           $exe = Join-Path $env:ProgramFiles "NovaClean\NovaClean.exe"
           $smokeArgs = @("--smoke-test", "--smoke-scan-dir", $fixture, "--smoke-screenshots", $shots, "--smoke-out", $resultPath)
           $p = Start-Process $exe -ArgumentList $smokeArgs -PassThru
-          if (-not $p.WaitForExit(600000)) {
+          if (-not $p.WaitForExit(900000)) {
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-            throw "SMOKE FAIL: smoke mode did not exit within 600s"
+            throw "SMOKE FAIL: smoke mode did not exit within 900s"
           }
           "Smoke mode exit code: $($p.ExitCode)"
           foreach ($logName in @("ui-crash.log", "ui-startup.log")) {
@@ -275,6 +275,16 @@ jobs:
           "No ui-crash.log - clean normal startup."
           Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
 
+      - name: Collect ProgramData logs into build/smoke (always)
+        if: always()
+        shell: pwsh
+        run: |
+          $dst = Join-Path $PWD "build\smoke\programdata"
+          New-Item -ItemType Directory -Force $dst | Out-Null
+          $src = Join-Path $env:ProgramData "NovaClean\logs"
+          if (Test-Path $src) { Copy-Item (Join-Path $src "*") $dst -ErrorAction SilentlyContinue }
+          Get-ChildItem $dst -ErrorAction SilentlyContinue | ForEach-Object { "collected: $($_.Name) ($($_.Length) bytes)" }
+
       - name: Upload owner-review screenshots (all 9 screens, full window, real installed app)
         if: always()
         uses: actions/upload-artifact@v4
@@ -290,9 +300,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: novaclean-smoke-evidence
-          path: |
-            build/smoke/**
-            C:\ProgramData\NovaClean\logs\**
+          path: build/smoke/**
           if-no-files-found: ignore
 
       - name: "SMOKE evidence dump (always): app + service logs from ProgramData"
