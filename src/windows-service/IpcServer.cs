@@ -11,9 +11,16 @@ namespace NovaClean.Service;
 /// Named-pipe IPC server (pipe: NovaClean.Service.v1).
 ///
 /// SECURITY MODEL — the pipe ACL is the authorization boundary (see
-/// docs/IPC_PROTOCOL.md): the PipeSecurity grants access ONLY to the current
-/// user (the account the service runs as / the owner session), LocalSystem and
-/// BuiltinAdministrators. Any other local account cannot even open the pipe.
+/// docs/IPC_PROTOCOL.md): the PipeSecurity grants FullControl to LocalSystem
+/// and BuiltinAdministrators, and ReadWrite to Authenticated Users — the
+/// desktop UI runs as the logged-on user, NOT as the service account, so the
+/// interactive user must be granted pipe access or the UI can never connect
+/// (v0.1.1 owner-found fault: the ACL granted only the service's own account,
+/// and the owner's UI got "Access to the path is denied" on every screen).
+/// Anonymous / unauthenticated principals get nothing: an authenticated local
+/// session is required to even open the pipe, and the fixed command set plus
+/// total field validation remains the boundary for what any connected client
+/// can actually do.
 ///
 /// SESSION POLICY: one client session at a time. The accept loop is strictly
 /// sequential — a second concurrent connection waits in the pipe backlog until
@@ -44,13 +51,24 @@ public sealed class IpcServer
     private static PipeSecurity BuildPipeSecurity()
     {
         var security = new PipeSecurity();
-        var currentUser = WindowsIdentity.GetCurrent().User;
-        if (currentUser != null)
-            security.AddAccessRule(new PipeAccessRule(currentUser, PipeAccessRights.FullControl, AccessControlType.Allow));
+        // SYSTEM + Administrators: full control (service management, diagnostics).
         security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
             PipeAccessRights.FullControl, AccessControlType.Allow));
         security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
             PipeAccessRights.FullControl, AccessControlType.Allow));
+        // v0.1.2 ROOT FIX (owner-found on his own PC, v0.1.1): the previous ACL
+        // granted access only to "the current user" — which, inside the
+        // service, is the SERVICE account (LocalSystem), not the human at the
+        // keyboard. The desktop UI runs as the logged-on user and was denied
+        // ("Access to the path is denied"), so every screen sat in the honest
+        // offline state and nothing worked. The logged-on user's session is an
+        // Authenticated User: grant Authenticated Users read/write so the
+        // owner's UI can connect. Deliberately NOT Everyone and NOT anonymous —
+        // an authenticated local session is required to open the pipe at all,
+        // and once connected, the fixed command set + total validation in
+        // Dispatch() is the boundary on what any client can do.
+        security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
+            PipeAccessRights.ReadWrite, AccessControlType.Allow));
         return security;
     }
 
