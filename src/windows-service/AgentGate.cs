@@ -28,12 +28,45 @@ public sealed class AgentTokenStore
 {
     private readonly string _path;
     private readonly object _lock = new object();
+    private bool _healthy = true;
+    private string? _lastError;
+
+    /// <summary>
+    /// False when the token file could not be read, created or migrated
+    /// (at construction, or on a later access). While false, pairing is
+    /// unavailable: <see cref="Validate"/> fails closed and
+    /// <see cref="Current"/> is empty. ServiceCore surfaces this in the
+    /// agent status and health, and holds the Agent API listener down —
+    /// the agent surface degrades, the rest of the service runs normally.
+    /// Mirrors AgentAuditLog's Healthy/LastError reporting pattern.
+    /// </summary>
+    public bool Healthy { get { lock (_lock) { return _healthy; } } }
+
+    /// <summary>Why the store is unhealthy, or null while healthy.</summary>
+    public string? LastError { get { lock (_lock) { return _lastError; } } }
 
     public AgentTokenStore(string dataDir)
     {
-        Directory.CreateDirectory(dataDir);
         _path = Path.Combine(dataDir, "agent-token.txt");
-        EnsureExists();
+        // v0.9.1: construction must NEVER throw. On the owner's PC a
+        // locked agent-token.txt (its state changed during permission
+        // repair work on the data directory) threw out of this
+        // constructor — File.ReadAllText in EnsureExists — and took the
+        // ENTIRE service down inside ServiceCore construction, antivirus
+        // protection included, before ScmHost even ran. A token file
+        // that cannot be read, created or migrated is a state to report
+        // (Healthy == false with the reason), never an exception to
+        // propagate: the agent surface degrades, everything else runs.
+        try
+        {
+            Directory.CreateDirectory(dataDir);
+            EnsureExists();
+        }
+        catch (Exception ex)
+        {
+            _healthy = false;
+            _lastError = "agent-token.txt could not be read, created or migrated: " + ex.Message;
+        }
     }
 
     private void EnsureExists()
@@ -151,19 +184,56 @@ public sealed class AgentTokenStore
 
     public string Current
     {
-        get { lock (_lock) { return ReadTokenLocked(); } }
+        get
+        {
+            lock (_lock)
+            {
+                // v0.9.1: while unhealthy, never touch the file again on
+                // the request path — pairing fails closed on the empty
+                // token, and a still-locked file is not hammered per
+                // request. A successful Rotate() is the recovery path.
+                if (!_healthy) return "";
+                try { return ReadTokenLocked(); }
+                catch (Exception ex)
+                {
+                    _healthy = false;
+                    _lastError = "agent-token.txt could not be read: " + ex.Message;
+                    return "";
+                }
+            }
+        }
     }
 
     public void Rotate()
     {
-        lock (_lock) { WriteNewLocked(); }
+        lock (_lock)
+        {
+            // v0.9.1: rotation must not throw into the IPC handler. A
+            // failed write marks the store unhealthy (pairing fails
+            // closed, status reports the reason); a successful write
+            // after an earlier failure restores health — this is how a
+            // transiently locked token file recovers without a restart.
+            try
+            {
+                WriteNewLocked();
+                _healthy = true;
+                _lastError = null;
+            }
+            catch (Exception ex)
+            {
+                _healthy = false;
+                _lastError = "agent-token.txt could not be rewritten during rotation: " + ex.Message;
+            }
+        }
     }
 
     /// <summary>Length check, then a fixed-time comparison over the token bytes.</summary>
     public bool Validate(string? presented)
     {
         if (string.IsNullOrEmpty(presented)) return false;
+        if (!Healthy) return false; // v0.9.1: fail closed while the store is degraded — never throw, never pair
         string current = Current;
+        if (current.Length == 0) return false;
         byte[] a = Encoding.UTF8.GetBytes(presented);
         byte[] b = Encoding.UTF8.GetBytes(current);
         if (a.Length != b.Length) return false;
