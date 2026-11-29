@@ -117,8 +117,11 @@ public static class FullScanWalker
         void NoteFile(string displayPath)
         {
             outcome.FilesDiscovered++;
-            string key = NormalizeKey(displayPath);
-            if (!seenFiles.Add(key))
+            // Dedupe key: the path itself. Roots are normalized once (see
+            // below), and enumeration builds child paths from the parent
+            // path, so every path seen here is already in normalized form
+            // by construction — no per-entry GetFullPath cost on huge trees.
+            if (!seenFiles.Add(displayPath))
             {
                 outcome.DuplicateFilesSkipped++;
                 return;
@@ -142,7 +145,11 @@ public static class FullScanWalker
                 if (rootInfo.Exists) { NoteFile(display); continue; }
             }
             catch (Exception) { /* fall through to directory handling */ }
-            if (seenDirs.Add(NormalizeKey(display))) stack.Push(display);
+            // Normalize the root ONCE (collapses ".", "..", duplicate
+            // separators, trailing slash); everything enumerated below it
+            // inherits the normalized form.
+            string normalized = NormalizeKey(display);
+            if (seenDirs.Add(normalized)) stack.Push(normalized);
         }
 
         while (stack.Count > 0)
@@ -207,7 +214,7 @@ public static class FullScanWalker
                             "Directory reparse point not descended (traversal policy).");
                         continue;
                     }
-                    if (seenDirs.Add(NormalizeKey(childDisplay)))
+                    if (seenDirs.Add(childDisplay))
                         stack.Push(childDisplay);
                 }
                 else
