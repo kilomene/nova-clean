@@ -99,6 +99,10 @@ jobs:
           $bytes = ($files | Measure-Object Length -Sum).Sum
           "PAYLOAD: $($files.Count) files, $bytes bytes"
           if ($files.Count -lt 50) { throw "Installer payload suspiciously small ($($files.Count) files) - refusing to build a broken installer." }
+          # Phase 2: the signed bundled definitions package must exist in the
+          # checkout - the installer bundles it for offline first start.
+          if (-not (Test-Path "signatures\defs.db")) { throw "Bundled definitions package signatures\defs.db is MISSING - the installer would ship without an offline database (Phase 2)." }
+          "Bundled definitions package present: signatures\defs.db ($((Get-Item signatures\defs.db).Length) bytes)"
 
       - name: Build installer (Inno Setup)
         shell: pwsh
@@ -171,6 +175,9 @@ jobs:
           if ($missing) { throw "Installed tree is INCOMPLETE - missing: $($missing -join ', ')" }
           $files = Get-ChildItem $app -Recurse -File
           "INSTALLED: $($files.Count) files under $app"
+          $defsDb = Join-Path $env:ProgramData "NovaClean\definitions\defs.db"
+          if (-not (Test-Path $defsDb)) { throw "Bundled definitions NOT installed at $defsDb - offline first start would have no verified database (Phase 2)" }
+          "Bundled definitions installed: $defsDb"
 
       - name: "SMOKE 3/6: Service exists, Automatic, reaches Running, startup log sane"
         shell: pwsh
@@ -212,7 +219,7 @@ jobs:
           if ($broadRead) { throw "Data dir root ACL grants Read/List to a broad principal ($($broadRead[0].IdentityReference): $($broadRead[0].FileSystemRights)) - P1-002 policy violated" }
           "Data dir ACL: no broad-principal Read/List on the root (P1-002 policy held)."
 
-      - name: "SMOKE 4/6: Installed engine detects EICAR"
+      - name: "SMOKE 4/6: Installed engine detects EICAR + bundled definitions verified (Phase 2)"
         shell: pwsh
         run: |
           $engine = Join-Path $env:ProgramFiles "NovaClean\service\engine\nova-clean-engine.exe"
@@ -230,6 +237,39 @@ jobs:
           } finally {
             Remove-Item $tmp -Force -ErrorAction SilentlyContinue
           }
+          # --- Phase 2: the installed engine must verify the BUNDLED signed
+          # definitions, report their version, detect a bundled NON-EICAR
+          # signature, and reject a tampered copy of the database. ---
+          $bundledVersionLine = Get-Content signatures\defs.db | Where-Object { $_ -like "version *" } | Select-Object -First 1
+          $bundledVersion = $bundledVersionLine.Substring(8).Trim()
+          "Bundled definitions version (repo): $bundledVersion"
+          $defsDir = Join-Path $env:ProgramData "NovaClean\definitions"
+          $defsOut = & $engine defs-info --defs-dir $defsDir
+          "Engine defs-info (installed): $defsOut"
+          $defs = $defsOut | ConvertFrom-Json
+          if ($defs.state -ne "current") { throw "Definitions state was '$($defs.state)', expected 'current'" }
+          if ($defs.version -ne $bundledVersion) { throw "Definitions version '$($defs.version)' does not match the bundled '$bundledVersion'" }
+          $alpha = Join-Path $env:TEMP "synth-alpha-smoke.txt"
+          [System.IO.File]::WriteAllText($alpha, "gate fixture NOVACLEAN-SYNTHETIC-TEST-TROJAN-ALPHA-4D2F9A1C end")
+          try {
+            $aOut = & $engine scan-file $alpha --defs-dir $defsDir
+            "Engine SynthAlpha scan: $aOut"
+            $aJson = $aOut | ConvertFrom-Json
+            if ($aJson.verdict -ne "malicious") { throw "SynthAlpha fixture verdict was '$($aJson.verdict)', expected 'malicious' (bundled non-EICAR signature)" }
+            if ($aJson.name -notmatch "SynthAlpha") { throw "SynthAlpha fixture detection name was '$($aJson.name)'" }
+            "Bundled non-EICAR signature detected: $($aJson.name)."
+          } finally {
+            Remove-Item $alpha -Force -ErrorAction SilentlyContinue
+          }
+          $tamperDir = Join-Path $env:TEMP "nc-defs-tamper"
+          New-Item -ItemType Directory -Force $tamperDir | Out-Null
+          (Get-Content (Join-Path $defsDir "defs.db") -Raw).Replace("SynthAlpha", "SynthOmega") | Set-Content (Join-Path $tamperDir "defs.db")
+          $tOut = & $engine defs-info --defs-dir $tamperDir
+          "Engine defs-info (TAMPERED copy): $tOut"
+          $tJson = $tOut | ConvertFrom-Json
+          if ($tJson.state -ne "invalid") { throw "Tampered definitions state was '$($tJson.state)', expected 'invalid'" }
+          "Tampered definitions rejected (state=invalid), as required."
+          Remove-Item $tamperDir -Recurse -Force -ErrorAction SilentlyContinue
 
       - name: "SMOKE 4.5/6: Stage the test-only smoke driver next to the installed app (P1-028)"
         shell: pwsh
@@ -292,6 +332,12 @@ jobs:
           if ($r.scanState -ne "completed") { throw "SMOKE FAIL: end-to-end scan state was '$($r.scanState)', expected 'completed'" }
           if ($r.scanFilesScanned -lt 2) { throw "SMOKE FAIL: end-to-end scan filesScanned=$($r.scanFilesScanned), expected >= 2" }
           if (-not $r.eicarDetected) { throw "SMOKE FAIL: EICAR was not detected by the end-to-end scan" }
+          $bundledVersionLine = Get-Content signatures\defs.db | Where-Object { $_ -like "version *" } | Select-Object -First 1
+          $bundledVersion = $bundledVersionLine.Substring(8).Trim()
+          if ($r.definitionsVersion -ne $bundledVersion) { throw "SMOKE FAIL: service health definitionsVersion was '$($r.definitionsVersion)', expected bundled '$bundledVersion' (Phase 2)" }
+          if ($r.definitionsStatus -ne "current") { throw "SMOKE FAIL: service health definitionsStatus was '$($r.definitionsStatus)', expected 'current' (Phase 2)" }
+          if ($r.definitionRuleCount -ne 9) { throw "SMOKE FAIL: service health definitionRuleCount was $($r.definitionRuleCount), expected 9 (3 hash + 6 pattern) (Phase 2)" }
+          "Definitions in service health: version=$($r.definitionsVersion) status=$($r.definitionsStatus) rules=$($r.definitionRuleCount)"
           if (-not $r.scanRunningCapturedMidScan) { throw "SMOKE FAIL: Scan Running screenshot was not captured mid-scan" }
           if (-not $r.quarantineItemPresent) { throw "SMOKE FAIL: the seeded EICAR was not quarantined by the real-time monitor" }
           if ($r.screenshots.Count -ne 9) { throw "SMOKE FAIL: expected 9 screenshots, got $($r.screenshots.Count)" }
@@ -339,7 +385,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: nova-clean-0.2.0-screenshots
+          name: nova-clean-0.3.0-screenshots
           path: |
             build/smoke/screenshots/**
             build/smoke/smoke-result.json
@@ -415,7 +461,7 @@ jobs:
           $tag = "${{ github.ref_name }}"
           $installer = Get-ChildItem build\release\NovaClean-Setup-*.exe | Select-Object -First 1
           if ($null -eq $installer) { throw "Installer exe not found in build\release" }
-          $notes = "NOVA Clean $tag - v0.2.0, the Phase 1 security-hardening release - UNSIGNED development build (no code-signing certificate). Verify downloads with SHA256SUMS.txt. Phase 1 hardened the security foundation: per-command named-pipe authorization, the hash-bound one-time agent approval gate, crash-recoverable integrity-checked quarantine, cloudflared trust verification, honest scan accounting, and the data-directory ACL policy. The installer registers the NOVA Clean Service (Automatic start, restart-on-failure recovery) and a per-user logon entry for the desktop app. This release passed the .NET service test gate (Phase 1 §10 proofs) and the expanded CI smoke gate on the Windows runner: installer installed, service Running, engine detected EICAR, AND the installed app itself proved IPC liveness, loaded all 9 screens against the live service with clean layout at 1366x768, completed a real end-to-end scan detecting EICAR, quarantined a second EICAR through the real-time monitor, and produced a valid full-window screenshot of every screen (workflow artifact: nova-clean-0.2.0-screenshots)."
+          $notes = "NOVA Clean $tag - v0.3.0, the Phase 2 real offline detection engine release - UNSIGNED development build (no code-signing certificate). Verify downloads with SHA256SUMS.txt. Phase 2 wires a signed, versioned detection database into the real scan path: Ed25519-signed definition packages (the product ships only the verification key), strict rule validation, monotonic-counter rollback protection, atomic activation with previous-version recovery and expiration warnings. The installer bundles a signed seed package so a fully offline install scans with verified definitions from first start; the seed covers the EICAR test standard plus synthetic self-authored test families ONLY - it is not real-world malware coverage, and no competitive detection is claimed. The service now talks to the engine through a persistent session (no process per file), classification keeps confirmed malware, potentially unwanted and suspicious results separate, and archive coverage accounting counts every skipped entry (a partially inspected archive is never clean). The installer registers the NOVA Clean Service (Automatic start, restart-on-failure recovery) and a per-user logon entry for the desktop app. This release passed the Rust engine gate, the .NET service test gate, and the expanded CI smoke gate on the Windows runner: installer installed, bundled definitions verified by the installed engine (state current, version in service health), a bundled non-EICAR signature detected, a tampered database copy rejected, service Running, IPC liveness, all 9 screens loaded against the live service with clean layout at 1366x768, a real end-to-end scan detecting EICAR, a real monitor quarantine, and a valid full-window screenshot of every screen (workflow artifact: nova-clean-0.3.0-screenshots)."
           gh release create $tag --title "NOVA Clean $tag" --notes $notes $installer.FullName build\release\SHA256SUMS.txt build\release\UNSIGNED.txt
           if ($LASTEXITCODE -ne 0) {
             gh release upload $tag $installer.FullName build\release\SHA256SUMS.txt build\release\UNSIGNED.txt --clobber
