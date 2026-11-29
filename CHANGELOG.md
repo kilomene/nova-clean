@@ -2,6 +2,53 @@
 
 All notable changes to NOVA Clean are documented here.
 
+## [0.5.0] — Phase 4 — real-time protection
+
+Real-time protection becomes layered user-mode monitoring (still
+honestly labelled — no kernel driver, no pre-execution blocking):
+
+- **Layered monitoring.** The watcher set gains both Program Files
+  trees and the common Startup folder. A process-start observation
+  layer scans executables from high-risk locations on sight and feeds
+  sabotage-tool starts to the guard. A report-only persistence watch
+  polls Run/RunOnce keys (HKLM incl. WOW6432Node, loaded user hives),
+  logs additions/changes and scans their targets — it never edits the
+  registry.
+- **Missed-event detection + recovery.** Watcher overflow, queue-drop
+  and recovered-late counters persist across restarts
+  (`monitor-state.json`) and surface in health + the Protection screen.
+  Reconciliation sweeps run every 5 minutes, after watcher overflow,
+  and at service start (downtime gap closed, files logged RECOVERED
+  LATE).
+- **Ransomware guard, multi-signal.** The single rename-burst heuristic
+  is replaced by scored signals (rename/write bursts, extension churn,
+  sampled high-entropy writes, ransom-note artefacts, backup deletion,
+  sabotage tools). Alert ≥ 40; containment ≥ 70 with ≥ 2 distinct
+  signals (max single signal 30 — one heuristic can never contain).
+  Containment quarantines affected files (never deletes) and may
+  suspend one confidently attributed process (user-writable locations
+  only); every incident is recorded with recovery guidance
+  (`protection-incidents.jsonl`, Protection screen, IPC).
+- **USB protection.** Removable-volume arrival detection, autorun.inf
+  inspection, scan-on-connect (owner policy), and owner-invoked
+  immunization (`usb.immunize`, privileged) that creates an autorun.inf
+  directory and refuses to delete anything. Limits stated honestly.
+- **Self-protection.** Startup integrity verification of service/IPC/
+  engine/desktop binaries and the definitions package against an
+  HMAC-protected baseline; tampering is logged and degrades health;
+  the baseline is never silently recreated.
+- **Security Center.** Assessed in `docs/SECURITY_CENTER.md`: NOVA
+  Clean does not register with WSC (unsigned Alpha; partner-programme
+  requirements unmet) and never disables Defender/Firewall. The
+  release gate now captures Defender state before install and fails
+  if the install changed it.
+- IPC: `protection.incidents`, `usb.list` (read-only), `usb.immunize`
+  (privileged); settings `usbScanOnConnect`, `ransomwareGuardEnabled`,
+  `processWatchEnabled` (all default on). New gate proofs: a harmless
+  ransomware simulation produces an incident with every file accounted
+  for (zero deleted); a file planted while the service is stopped is
+  recovered late and quarantined after restart.
+
 ## [0.4.0] — Phase 3 — complete full-system scanner
 
 Full Scan becomes what its name says (spec: `docs/FULL_SCAN.md`):
