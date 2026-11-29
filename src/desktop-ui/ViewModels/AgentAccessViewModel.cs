@@ -44,6 +44,31 @@ public sealed class AgentAccessViewModel : ViewModelBase
     public string PendingPlanId { get; private set; } = "";
     public bool HasPendingPlan => PendingPlanId.Length > 0;
 
+    /// <summary>Per-action consent detail for the pending plan (P1-007 UI half):
+    /// exactly what the owner is being asked to approve, one row per action.</summary>
+    public ObservableCollection<PlanActionDisplay> PendingPlanActions { get; } = new ObservableCollection<PlanActionDisplay>();
+
+    private DateTimeOffset? _pendingPlanExpiresAtUtc;
+    public DateTimeOffset? PendingPlanExpiresAtUtc
+    {
+        get => _pendingPlanExpiresAtUtc;
+        private set { if (Set(ref _pendingPlanExpiresAtUtc, value)) Raise(nameof(PendingPlanExpiryText)); }
+    }
+
+    /// <summary>"Expires at" + countdown line for the pending plan; empty when no plan is pending.</summary>
+    public string PendingPlanExpiryText
+    {
+        get
+        {
+            if (_pendingPlanExpiresAtUtc is not { } expiry) return "";
+            var remaining = expiry - DateTimeOffset.UtcNow;
+            string when = "Plan expires at " + expiry.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") + " local (" + expiry.ToString("HH:mm:ss") + " UTC)";
+            return remaining <= TimeSpan.Zero
+                ? when + " — EXPIRED. Execution will be refused."
+                : when + " — in about " + (int)Math.Ceiling(remaining.TotalMinutes) + " minute(s). Approval after expiry is useless: execution is refused and the plan is invalidated.";
+        }
+    }
+
     public ObservableCollection<AuditEntryDto> AuditEntries { get; } = new ObservableCollection<AuditEntryDto>();
 
     public AsyncRelayCommand RefreshCommand { get; }
@@ -136,6 +161,10 @@ public sealed class AgentAccessViewModel : ViewModelBase
         _loading = false;
         PendingPlanId = status.PendingPlanId;
         Raise(nameof(HasPendingPlan));
+        PendingPlanExpiresAtUtc = status.PlanProposed ? status.PendingPlanExpiresAtUtc : null;
+        PendingPlanActions.Clear();
+        if (status.PlanProposed)
+            foreach (var action in status.PendingPlanActions) PendingPlanActions.Add(new PlanActionDisplay(action));
         PendingPlanSummary = status.PlanProposed
             ? status.PendingPlanSummary + "  [plan " + status.PendingPlanId + "]"
             : "No plan has been proposed in this service session.";
@@ -179,5 +208,45 @@ public sealed class AgentAccessViewModel : ViewModelBase
         ListenerState = "Not running (SAMPLE).";
         GateState = "Gate CLOSED — no plan proposed. (SAMPLE)";
         PendingPlanSummary = "No plan has been proposed. (SAMPLE)";
+        PendingPlanExpiresAtUtc = null;
+        PendingPlanActions.Clear();
     }
+}
+
+/// <summary>One pending-plan action as displayed in the consent area. Wraps the
+/// IPC DTO so the view can show a shortened hash while the full SHA-256 stays
+/// available (tooltip / approval record).</summary>
+public sealed class PlanActionDisplay
+{
+    public PlanActionDisplay(PlanActionDto action)
+    {
+        Type = action.Type;
+        Path = action.Path;
+        QuarantineId = action.QuarantineId;
+        Sha256 = action.Sha256 ?? "";
+        DetectionName = string.IsNullOrWhiteSpace(action.DetectionName) ? "—" : action.DetectionName!;
+        Severity = action.Severity ?? "";
+        ConfidenceText = action.Confidence.HasValue
+            ? action.Confidence.Value.ToString("0.##") + " (" + (action.Confidence.Value * 100).ToString("0") + "%)"
+            : "not reported";
+        Impact = action.Impact;
+        Recovery = action.Recovery;
+        Reason = action.Reason;
+    }
+
+    public string Type { get; }
+    public string Path { get; }
+    public string QuarantineId { get; }
+    /// <summary>Full SHA-256 the approval is bound to (shown in the tooltip).</summary>
+    public string Sha256 { get; }
+    /// <summary>Middle-truncated SHA-256 for display; the full hash is in <see cref="Sha256"/>.</summary>
+    public string Sha256Short => Sha256.Length <= 20 ? (Sha256.Length == 0 ? "—" : Sha256) : Sha256.Substring(0, 10) + "…" + Sha256.Substring(Sha256.Length - 10);
+    /// <summary>File path, or quarantine id + original path for restore/delete actions.</summary>
+    public string PathDisplay => string.IsNullOrWhiteSpace(QuarantineId) ? Path : "Quarantine " + QuarantineId + " — " + Path;
+    public string DetectionName { get; }
+    public string Severity { get; }
+    public string ConfidenceText { get; }
+    public string Impact { get; }
+    public string Recovery { get; }
+    public string Reason { get; }
 }
