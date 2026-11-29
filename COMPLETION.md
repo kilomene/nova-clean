@@ -5,6 +5,14 @@ v0.1.1 and v0.1.2 corrections added the same day (see below — they
 supersede the v0.1.0 release claims wherever they conflict).
 Everything below separates **verified** from **unverified** on purpose.
 
+**Phase 1 (v0.2.0) note:** the "What is functional" section below was
+corrected in Phase 1 so that engine-crate capabilities (the Rust
+quarantine store, remediation, disinfect, behaviour scoring) are no
+longer described as if they were the shipped product. The shipped
+product's quarantine, IPC authorization, monitoring, update handling
+and Agent Access are the C# service implementations described there
+and in `docs/ARCHITECTURE.md` / `docs/SECURITY_DESIGN.md`.
+
 ## v0.1.2 correction — v0.1.1 opened but did not work (owner-found, real PC)
 
 The owner installed `NovaClean-Setup-0.1.1.exe` on his own Dell laptop
@@ -130,20 +138,39 @@ claims below were incomplete in a way that mattered:
   content-pattern signatures; archive inspection (ZIP stored+deflate
   via a std-only inflate, TAR, GZIP) under bomb/traversal limits; PE
   deep analysis; script content rules; heuristic scoring with
-  severity tiers; quarantine (hash-verified, no-overwrite restore);
-  remediation planning/execution for persistence mechanisms;
-  behaviour/ransomware incident scoring; signed-update verification;
+  severity tiers; signed-update manifest verification;
   scan-result cache; offline by construction (no network code).
-- **Disinfect-or-delete** (`disinfect.rs`): confirmed infections are
+  The crate also contains a journaled Rust quarantine store,
+  remediation planning/execution for persistence mechanisms,
+  behaviour/ransomware incident scoring, and disinfect-or-delete —
+  those are **engine-library capabilities exercised by the operator
+  CLI (`novaclean-cli`, not shipped in the installer) and crate
+  tests**, not components of the shipped Windows product (see the
+  per-module decisions in `docs/ARCHITECTURE.md`).
+- **Disinfect-or-delete** (`disinfect.rs`, engine crate / CLI only —
+  not wired into the shipped service): confirmed infections are
   disinfected on a working copy (payload excision, archive rebuild),
   rescanned, restored only when exactly Clean, else secure-deleted —
   fully journaled with before/after SHA-256. Heuristic-only detections
   are never auto-deleted.
-- **Windows service** (.NET 8): SCM host, authenticated named-pipe IPC
-  (per-user ACL, peer-PID verification), settings store with an
-  allow-list, event log, user-mode FileSystemWatcher monitoring,
-  behaviour guard, scan scheduler, boot quick-scan option, engine
-  bridge to the Rust binary, update applier, Agent API + gate.
+- **Shipped quarantine (the product's store, C# `QuarantineStore`)**:
+  streaming copy (never a whole-file read) with SHA-256 computed during
+  the copy, the stored object fsynced and its hash re-verified, a
+  journaled BEGIN/COMMIT record (BEGIN fsynced before the original is
+  deleted), load-time reconciliation of interrupted operations,
+  neutralised storage (XOR transform keyed by the item id — reversible
+  obfuscation, not encryption), and hash-verified restore (restore
+  de-transforms to a temp file, compares against the recorded SHA-256,
+  refuses on mismatch, and refuses to overwrite an existing file).
+- **Windows service** (.NET 8): SCM host, named-pipe IPC with
+  per-session client identity and two-tier per-command authorization
+  (read-only for authenticated local users; privileged commands for
+  SYSTEM, Administrators, or the install-time owner SID only),
+  settings store with an allow-list, event log, user-mode
+  FileSystemWatcher monitoring over real user profiles, behaviour
+  guard, scan scheduler, boot quick-scan option, engine bridge to the
+  Rust binary, local update-manifest verification only (nothing is
+  downloaded or applied), Agent API + gate.
 - **Agent Access** (Phase 9): localhost API (off by default), pairing
   (`POST /agent/pair` → 24 h session token), owner-approval gate for
   remediation plans, full audit log, kill switch, token rotation, and a
