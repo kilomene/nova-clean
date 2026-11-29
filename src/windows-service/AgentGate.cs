@@ -202,11 +202,23 @@ public sealed class AgentAuditLog
     /// <summary>The most recent audit write failure, or null while healthy.</summary>
     public string? LastError { get { lock (_lock) { return _lastError; } } }
 
-    public void Append(string outcome, string method, string path, string detail)
+    public void Append(string outcome, string method, string path, string detail) =>
+        AppendOperation("", "", "", outcome, method, path, detail);
+
+    /// <summary>Phase 7 section 4: every REMOTE operation is audited with
+    /// its operation id, the authenticated identity behind it and the
+    /// permission level it ran under, alongside the outcome. The identity
+    /// is a session fingerprint (see AgentSessionStore.Fingerprint) —
+    /// a token itself is never written to the log.</summary>
+    public void AppendOperation(string operationId, string identity, string permissionLevel,
+        string outcome, string method, string path, string detail)
     {
         var entry = new AuditEntryDto
         {
             AtUtc = DateTimeOffset.UtcNow,
+            OperationId = operationId ?? "",
+            Identity = identity ?? "",
+            PermissionLevel = permissionLevel ?? "",
             Outcome = outcome,
             Method = method,
             Path = path,
@@ -656,17 +668,34 @@ public sealed class AgentSessionStore
         }
     }
 
-    public bool Validate(string? presented)
+    public bool Validate(string? presented) => TryValidate(presented, out _);
+
+    /// <summary>Phase 7 section 4: validation that also yields the
+    /// operation identity for the session — a stable fingerprint
+    /// ("agent-session:" + the first 16 hex chars of the token's
+    /// SHA-256). The fingerprint identifies the session in audit records
+    /// and reports without ever exposing or storing the token.</summary>
+    public bool TryValidate(string? presented, out string identity)
     {
+        identity = "";
         if (string.IsNullOrEmpty(presented)) return false;
         lock (_lock)
         {
             PruneLocked();
             foreach (var s in _sessions)
-                if (FixedEquals(s.Token, presented)) return true;
+                if (FixedEquals(s.Token, presented))
+                {
+                    identity = Fingerprint(presented);
+                    return true;
+                }
             return false;
         }
     }
+
+    /// <summary>The audit/report identity for a session token.</summary>
+    public static string Fingerprint(string token) =>
+        "agent-session:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)))
+            .ToLowerInvariant().Substring(0, 16);
 
     public int ActiveCount
     {
