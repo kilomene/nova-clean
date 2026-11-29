@@ -14,19 +14,37 @@ namespace NovaClean.Service;
 ///   hostname to this loopback listener and nothing else.
 /// - The listener does not even start unless the owner enabled Agent Access
 ///   (agentAccessEnabled setting, default FALSE) and the kill switch is off.
-/// - Every request requires "Authorization: Bearer &lt;per-install token&gt;".
+/// - Auth boundary (P1-005): the per-install token authenticates ONLY
+///   POST /agent/pair. Every other route requires a live paired SESSION
+///   token (AgentSessionStore) — the install token presented anywhere else
+///   is a 401, exactly like any other invalid bearer.
 /// - EVERY request, allowed or denied, is appended to the audit log.
 /// - The API can READ approval-gate state but can NEVER set consent, disengage
 ///   the kill switch, or rotate the token — those are named-pipe IPC commands
 ///   issued from the owner's local UI only.
+/// - Quarantine restore/delete (P1-004) are NOT direct routes: they are plan
+///   actions (POST /agent/quarantine/plan) that execute only through
+///   /agent/remediation/execute with owner consent. The old direct routes
+///   remain as explicit 403 refusals so bearer-only attempts are auditable.
+/// - Hardening (P1-014): requests are handled on worker tasks bounded by a
+///   semaphore (8 concurrent); request bodies are capped at 64 KiB BEFORE
+///   buffering (Content-Length pre-check + a capped streaming reader);
+///   failed auth/pair attempts are rate-limited per remote endpoint
+///   (5 failures within 10 minutes → 10-minute lockout, 429 + audit);
+///   each request runs under a ~30 s timeout token.
 /// </summary>
 public sealed class AgentApiServer
 {
     public const int Port = 47821;
+    private const int MaxBodyBytes = Protocol.MaxMessageBytes; // 64 KiB, enforced before buffering
+    private const int MaxConcurrentRequests = 8;
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(30);
 
     private readonly ServiceCore _core;
     private readonly AgentTokenStore _tokens;
     private readonly AgentAuditLog _audit;
+    private readonly SemaphoreSlim _workers = new SemaphoreSlim(MaxConcurrentRequests, MaxConcurrentRequests);
+    private readonly AuthRateLimiter _rateLimiter = new AuthRateLimiter();
     private HttpListener? _listener;
     private CancellationTokenSource? _cts;
 
@@ -67,57 +85,128 @@ public sealed class AgentApiServer
             HttpListenerContext context;
             try { context = await _listener.GetContextAsync().ConfigureAwait(false); }
             catch (Exception) { return; } // listener stopped
-            try { Handle(context); }
-            catch (Exception ex)
+            try { await _workers.WaitAsync(ct).ConfigureAwait(false); }
+            catch (Exception) { return; } // shutting down with a context in hand: drop it
+            _ = Task.Run(async delegate
             {
-                _audit.Append("denied", context.Request.HttpMethod, context.Request.Url?.AbsolutePath ?? "",
-                    "Unhandled handler error: " + ex.Message);
-                TryWrite(context, 500, ErrorJson("internal_error", "Internal error."));
-            }
+                try
+                {
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    timeout.CancelAfter(RequestTimeout);
+                    await HandleAsync(context, timeout.Token).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _audit.Append("denied", context.Request.HttpMethod, context.Request.Url?.AbsolutePath ?? "",
+                        "Unhandled handler error: " + ex.Message);
+                    TryWrite(context, 500, ErrorJson("internal_error", "Internal error."));
+                }
+                finally { _workers.Release(); }
+            });
         }
     }
 
-    private void Handle(HttpListenerContext context)
+    private async Task HandleAsync(HttpListenerContext context, CancellationToken ct)
     {
         var request = context.Request;
         string method = request.HttpMethod;
         string path = request.Url?.AbsolutePath ?? "";
+        string endpoint = request.RemoteEndPoint?.ToString() ?? "unknown";
 
-        // --- Pairing exchange: the ONLY route that does not take a Bearer
-        // header. The agent presents the per-install pairing token in the
-        // body once and receives a 24-hour session token. Every attempt,
-        // allowed or denied, is audited.
-        if (method == "POST" && path == "/agent/pair")
+        // Rate-limit lockout applies to every route, pairing included.
+        if (_rateLimiter.IsLockedOut(endpoint))
         {
-            HandlePair(context, method, path);
+            _audit.Append("denied", method, path, "Rate limit: endpoint " + endpoint + " is locked out after repeated failed auth/pair attempts.");
+            TryWrite(context, 429, ErrorJson("rate_limited", "Too many failed authentication attempts. Try again later."));
             return;
         }
 
-        // --- Auth: the per-install token OR a live paired session token.
-        // Denied requests are audited exactly like allowed ones.
-        string? auth = request.Headers["Authorization"];
-        string? presented = null;
-        if (auth != null && auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
-            presented = auth.Substring("Bearer ".Length).Trim();
-        if (!_tokens.Validate(presented) && !_core.Sessions.Validate(presented))
+        // Body first (POST routes): the 64 KiB cap is enforced BEFORE the
+        // body is buffered — oversized requests are rejected unread/uncounted.
+        JsonDocument? body = null;
+        if (method == "POST")
         {
-            _audit.Append("denied", method, path, "Missing or invalid bearer token.");
-            TryWrite(context, 401, ErrorJson("unauthorized", "A valid Agent API bearer token is required."));
-            return;
+            string? raw = await ReadBodyCappedAsync(context, ct).ConfigureAwait(false);
+            if (raw == null)
+            {
+                _audit.Append("denied", method, path, "Request body exceeded the 64 KiB cap or the request timed out; rejected before buffering.");
+                TryWrite(context, 413, ErrorJson("body_too_large", "Request body exceeds the 64 KiB limit."));
+                return;
+            }
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                try { body = JsonDocument.Parse(raw); }
+                catch (Exception) { body = null; } // malformed JSON: field reads below return null, routes refuse
+            }
         }
 
         try
         {
-            Route(context, method, path);
+            // --- Pairing exchange: the ONLY route the install token
+            // authenticates, and the only route without a Bearer header. The
+            // agent presents the per-install pairing token in the body once
+            // and receives a 24-hour session token. Every attempt audited.
+            if (method == "POST" && path == "/agent/pair")
+            {
+                HandlePair(context, method, path, endpoint, body);
+                return;
+            }
+
+            // --- Auth: a live paired SESSION token only (P1-005). The
+            // install token is NOT a bearer credential here.
+            string? auth = request.Headers["Authorization"];
+            string? presented = null;
+            if (auth != null && auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                presented = auth.Substring("Bearer ".Length).Trim();
+            if (!_core.Sessions.Validate(presented))
+            {
+                bool lockedNow = _rateLimiter.RecordFailure(endpoint);
+                _audit.Append("denied", method, path, "Missing or invalid session token." +
+                    (lockedNow ? " Endpoint " + endpoint + " locked out for 10 minutes after repeated failures." : ""));
+                TryWrite(context, 401, ErrorJson("unauthorized", "A valid paired session token is required. The install token only authenticates POST /agent/pair."));
+                return;
+            }
+
+            Route(context, method, path, body);
         }
         catch (Exception ex)
         {
             _audit.Append("denied", method, path, "Handler error: " + ex.Message);
             TryWrite(context, 500, ErrorJson("internal_error", "Internal error."));
         }
+        finally { body?.Dispose(); }
     }
 
-    private void Route(HttpListenerContext context, string method, string path)
+    /// <summary>
+    /// Reads a request body under the hard cap. Returns null when the body is
+    /// over the cap (or the request times out): a declared Content-Length over
+    /// the cap is rejected WITHOUT reading; an unknown length is streamed
+    /// through a counting reader that aborts the moment the cap is passed —
+    /// the body is never buffered unbounded.
+    /// </summary>
+    private static async Task<string?> ReadBodyCappedAsync(HttpListenerContext context, CancellationToken ct)
+    {
+        var request = context.Request;
+        if (request.ContentLength64 > MaxBodyBytes) return null;
+        try
+        {
+            using var ms = new MemoryStream();
+            byte[] buffer = new byte[8192];
+            long total = 0;
+            while (true)
+            {
+                int n = await request.InputStream.ReadAsync(buffer, 0, buffer.Length, ct).ConfigureAwait(false);
+                if (n == 0) break;
+                total += n;
+                if (total > MaxBodyBytes) return null;
+                ms.Write(buffer, 0, n);
+            }
+            return Encoding.UTF8.GetString(ms.ToArray());
+        }
+        catch (Exception) { return null; }
+    }
+
+    private void Route(HttpListenerContext context, string method, string path, JsonDocument? body)
     {
         switch (method + " " + path)
         {
@@ -163,22 +252,13 @@ public sealed class AgentApiServer
             case "POST /agent/remediation/propose":
                 {
                     var plan = _core.Gate.Propose(_core.Scans.Status.Detections);
-                    var payload = new Dictionary<string, object>
-                    {
-                        { "planId", plan.PlanId },
-                        { "summary", plan.Summary },
-                        { "actions", plan.Actions.Select(a => new Dictionary<string, string>
-                            { { "type", a.Type }, { "path", a.Path }, { "reason", a.Reason } }).ToArray() },
-                        { "consentRequired", true },
-                        { "note", "Execution requires owner consent granted from the local NOVA Clean UI. The Agent API cannot grant consent." }
-                    };
                     _audit.Append("allowed", method, path, "Remediation plan proposed: " + plan.PlanId + " (" + plan.Actions.Length + " action(s)).");
-                    TryWrite(context, 200, JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions.Default));
+                    TryWrite(context, 200, JsonSerializer.SerializeToUtf8Bytes(PlanPayload(plan), JsonOptions.Default));
                     break;
                 }
 
             case "POST /agent/remediation/execute":
-                ExecuteRemediation(context, method, path);
+                ExecuteRemediation(context, method, path, body);
                 break;
 
             case "POST /agent/quarantine/list":
@@ -187,34 +267,42 @@ public sealed class AgentApiServer
                     new QuarantineListResult { Items = _core.Quarantine.List() }, JsonOptions.Default));
                 break;
 
-            case "POST /agent/quarantine/restore":
-            case "POST /agent/quarantine/delete":
+            case "POST /agent/quarantine/plan":
                 {
-                    string? id = ReadIdField(context);
-                    if (string.IsNullOrWhiteSpace(id))
+                    // P1-004: restore/delete are proposed as plan actions and
+                    // execute ONLY through /agent/remediation/execute with
+                    // owner consent. This route changes nothing by itself.
+                    string? id = GetStringField(body, "id");
+                    string? action = GetStringField(body, "action");
+                    if (string.IsNullOrWhiteSpace(id) || (action != "restore" && action != "delete"))
                     {
-                        _audit.Append("denied", method, path, "Missing id field.");
-                        TryWrite(context, 400, ErrorJson("invalid_request", "Body must be JSON with an 'id' field (opaque quarantine id)."));
+                        _audit.Append("denied", method, path, "Quarantine plan request missing a valid id/action.");
+                        TryWrite(context, 400, ErrorJson("invalid_request", "Body must be JSON with an 'id' field (opaque quarantine id) and an 'action' field: \"restore\" or \"delete\"."));
                         break;
                     }
-                    bool ok;
-                    string error;
-                    if (path.EndsWith("restore", StringComparison.Ordinal))
-                        ok = _core.Quarantine.Restore(id, out error);
-                    else
-                        ok = _core.Quarantine.Delete(id, out error);
-                    if (!ok)
+                    var item = _core.Quarantine.List().FirstOrDefault(i => i.Id == id);
+                    if (item == null)
                     {
-                        _audit.Append("refused", method, path, error);
-                        TryWrite(context, 404, ErrorJson("not_found", error));
+                        _audit.Append("refused", method, path, "Quarantine plan refused: no item with id " + id + ".");
+                        TryWrite(context, 404, ErrorJson("not_found", "No quarantine item with that id."));
                         break;
                     }
-                    _audit.Append("executed", method, path, "Quarantine item " + id + " " +
-                        (path.EndsWith("restore", StringComparison.Ordinal) ? "restored." : "deleted."));
-                    TryWrite(context, 200, JsonSerializer.SerializeToUtf8Bytes(
-                        new Dictionary<string, object> { { "ok", true }, { "id", id } }, JsonOptions.Default));
+                    var plan = _core.Gate.ProposeQuarantineAction(action == "restore" ? "quarantine-restore" : "quarantine-delete", item);
+                    _audit.Append("allowed", method, path, "Quarantine " + action + " plan proposed: " + plan.PlanId + " for item " + id + " (" + item.OriginalPath + ", sha256 " + item.Sha256 + "). Execution requires owner consent.");
+                    TryWrite(context, 200, JsonSerializer.SerializeToUtf8Bytes(PlanPayload(plan), JsonOptions.Default));
                     break;
                 }
+
+            case "POST /agent/quarantine/restore":
+            case "POST /agent/quarantine/delete":
+                // P1-004: bearer auth alone must NEVER restore or delete.
+                // These routes exist only as explicit, audited refusals.
+                _audit.Append("refused", method, path, "Direct quarantine " +
+                    (path.EndsWith("restore", StringComparison.Ordinal) ? "restore" : "delete") +
+                    " refused: restore/delete require a consented plan (POST /agent/quarantine/plan, then /agent/remediation/execute after owner consent).");
+                TryWrite(context, 403, ErrorJson("approval_gate_closed",
+                    "Quarantine restore/delete cannot execute on bearer auth alone. Propose a plan via POST /agent/quarantine/plan and execute it with owner consent."));
+                break;
 
             default:
                 _audit.Append("denied", method, path, "Unknown agent endpoint.");
@@ -223,12 +311,35 @@ public sealed class AgentApiServer
         }
     }
 
-    private void HandlePair(HttpListenerContext context, string method, string path)
+    private static Dictionary<string, object> PlanPayload(AgentGate.PlanSnapshot plan)
     {
-        string? pairingToken = ReadStringField(context, "pairingToken");
+        return new Dictionary<string, object>
+        {
+            { "planId", plan.PlanId },
+            { "summary", plan.Summary },
+            { "proposedAtUtc", plan.ProposedAtUtc.ToString("o") },
+            { "expiresAtUtc", plan.ExpiresAtUtc.ToString("o") },
+            { "actions", plan.Actions.Select(a => new Dictionary<string, object?>
+                {
+                    { "type", a.Type }, { "path", a.Path }, { "reason", a.Reason },
+                    { "quarantineId", a.QuarantineId }, { "sha256", a.Sha256 },
+                    { "sizeBytes", a.SizeBytes }, { "detectionName", a.DetectionName },
+                    { "severity", a.Severity }, { "confidence", a.Confidence },
+                    { "impact", a.Impact }, { "recovery", a.Recovery }
+                }).ToArray() },
+            { "consentRequired", true },
+            { "note", "Execution requires owner consent granted from the local NOVA Clean UI, within 15 minutes of proposal. The Agent API cannot grant consent." }
+        };
+    }
+
+    private void HandlePair(HttpListenerContext context, string method, string path, string endpoint, JsonDocument? body)
+    {
+        string? pairingToken = GetStringField(body, "pairingToken");
         if (string.IsNullOrEmpty(pairingToken) || !_tokens.Validate(pairingToken))
         {
-            _audit.Append("denied", method, path, "Pairing refused: missing or invalid pairing token.");
+            bool lockedNow = _rateLimiter.RecordFailure(endpoint);
+            _audit.Append("denied", method, path, "Pairing refused: missing or invalid pairing token." +
+                (lockedNow ? " Endpoint " + endpoint + " locked out for 10 minutes after repeated failures." : ""));
             TryWrite(context, 401, ErrorJson("unauthorized", "Pairing requires the per-install pairing token."));
             return;
         }
@@ -248,16 +359,17 @@ public sealed class AgentApiServer
         TryWrite(context, 200, JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions.Default));
     }
 
-    private void ExecuteRemediation(HttpListenerContext context, string method, string path)
+    private void ExecuteRemediation(HttpListenerContext context, string method, string path, JsonDocument? body)
     {
-        string? planId = ReadStringField(context, "planId");
+        string? planId = GetStringField(body, "planId");
         if (string.IsNullOrWhiteSpace(planId))
         {
             _audit.Append("denied", method, path, "Execute called without planId.");
             TryWrite(context, 400, ErrorJson("invalid_request", "Body must be JSON with a 'planId' field."));
             return;
         }
-        // The gate decides. The API holds no way to open it from here.
+        // The gate decides — and re-verifies plan expiry and every file
+        // target's hash before consuming. The API holds no way to open it.
         if (!_core.Gate.TryConsumeForExecution(planId, out var actions, out string error))
         {
             _audit.Append("refused", method, path, "Execution refused: " + error);
@@ -267,19 +379,54 @@ public sealed class AgentApiServer
         var results = new List<Dictionary<string, object>>();
         foreach (var action in actions)
         {
-            var entry = new Dictionary<string, object> { { "type", action.Type }, { "path", action.Path } };
+            var entry = new Dictionary<string, object>
+            {
+                { "type", action.Type }, { "path", action.Path }, { "sha256", action.Sha256 ?? "" }
+            };
             try
             {
-                if (action.Type == "quarantine-file" && File.Exists(action.Path))
+                if (action.Type == "quarantine-file")
                 {
-                    var item = _core.Quarantine.Add(action.Path, action.Reason);
-                    entry["result"] = "quarantined";
-                    entry["quarantineId"] = item.Id;
+                    if (File.Exists(action.Path))
+                    {
+                        var item = _core.Quarantine.Add(action.Path, action.Reason);
+                        entry["result"] = "quarantined";
+                        entry["quarantineId"] = item.Id;
+                    }
+                    else entry["result"] = "skipped-file-not-present";
                 }
-                else
+                else if (action.Type == "quarantine-restore" || action.Type == "quarantine-delete")
                 {
-                    entry["result"] = "skipped-file-not-present";
+                    entry["quarantineId"] = action.QuarantineId;
+                    var item = _core.Quarantine.List().FirstOrDefault(i => i.Id == action.QuarantineId);
+                    if (item == null)
+                    {
+                        entry["result"] = "failed: quarantine item no longer exists";
+                    }
+                    else if (action.Sha256 != null &&
+                             !string.Equals(item.Sha256, action.Sha256, StringComparison.OrdinalIgnoreCase))
+                    {
+                        entry["result"] = "refused: quarantine index hash no longer matches the approved hash";
+                    }
+                    else if (action.Type == "quarantine-restore" && action.Sha256 != null &&
+                             !VerifyStoredObjectHash(action.QuarantineId, action.Sha256))
+                    {
+                        // Belt and braces (the store's Restore also verifies):
+                        // the stored object's CURRENT bytes must still be the
+                        // exact bytes the owner approved.
+                        entry["result"] = "refused: stored object hash mismatch";
+                    }
+                    else
+                    {
+                        bool ok = action.Type == "quarantine-restore"
+                            ? _core.Quarantine.Restore(action.QuarantineId, out string rErr)
+                            : _core.Quarantine.Delete(action.QuarantineId, out rErr);
+                        entry["result"] = ok
+                            ? (action.Type == "quarantine-restore" ? "restored" : "deleted")
+                            : "failed: " + rErr;
+                    }
                 }
+                else entry["result"] = "skipped-unknown-action-type";
             }
             catch (Exception ex)
             {
@@ -287,8 +434,12 @@ public sealed class AgentApiServer
             }
             results.Add(entry);
         }
+        // The audit record for an executed plan carries every action's hash,
+        // so the trail proves WHICH bytes the owner's approval covered.
+        string hashTrail = string.Join("; ", actions.Select(a =>
+            a.Type + " " + (a.Type == "quarantine-file" ? a.Path : a.QuarantineId) + " sha256=" + (a.Sha256 ?? "none")));
         _audit.Append("executed", method, path, "Plan " + planId + " executed with owner consent (" +
-            results.Count + " action(s)). Consent consumed.");
+            results.Count + " action(s)). Consent consumed. Actions: " + hashTrail);
         var payload = new Dictionary<string, object>
         {
             { "planId", planId },
@@ -299,24 +450,21 @@ public sealed class AgentApiServer
         TryWrite(context, 200, JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions.Default));
     }
 
-    private static string? ReadStringField(HttpListenerContext context, string field)
+    /// <summary>Hashes the stored quarantine object (streaming) and compares it to the approved hash.</summary>
+    private bool VerifyStoredObjectHash(string quarantineId, string expectedSha256)
     {
-        try
-        {
-            using var reader = new StreamReader(context.Request.InputStream, Encoding.UTF8);
-            string body = reader.ReadToEnd();
-            if (string.IsNullOrWhiteSpace(body)) return null;
-            if (body.Length > Protocol.MaxMessageBytes) return null;
-            using var doc = JsonDocument.Parse(body);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
-            if (doc.RootElement.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.String)
-                return value.GetString();
-            return null;
-        }
-        catch (Exception) { return null; }
+        string stored = Path.Combine(_core.DataDir, "quarantine", quarantineId + ".quarantined");
+        return AgentGate.TryHashFile(stored, out string current, out _) &&
+               string.Equals(current, expectedSha256, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string? ReadIdField(HttpListenerContext context) => ReadStringField(context, "id");
+    private static string? GetStringField(JsonDocument? body, string field)
+    {
+        if (body == null || body.RootElement.ValueKind != JsonValueKind.Object) return null;
+        if (body.RootElement.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.String)
+            return value.GetString();
+        return null;
+    }
 
     private static byte[] ErrorJson(string code, string message) =>
         JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object>
@@ -335,5 +483,53 @@ public sealed class AgentApiServer
             context.Response.OutputStream.Close();
         }
         catch (Exception) { /* client disconnected */ }
+    }
+
+    /// <summary>
+    /// Per-endpoint failed-auth lockout (P1-014): 5 failed auth/pair attempts
+    /// within a 10-minute window lock the endpoint out for 10 minutes.
+    /// </summary>
+    private sealed class AuthRateLimiter
+    {
+        private const int MaxFailures = 5;
+        private static readonly TimeSpan Window = TimeSpan.FromMinutes(10);
+        private static readonly TimeSpan Lockout = TimeSpan.FromMinutes(10);
+
+        private sealed class Entry
+        {
+            public readonly List<DateTimeOffset> Failures = new List<DateTimeOffset>();
+            public DateTimeOffset LockedUntil;
+        }
+
+        private readonly object _lock = new object();
+        private readonly Dictionary<string, Entry> _entries = new Dictionary<string, Entry>();
+
+        public bool IsLockedOut(string endpoint)
+        {
+            lock (_lock)
+            {
+                return _entries.TryGetValue(endpoint, out var e) && e.LockedUntil > DateTimeOffset.UtcNow;
+            }
+        }
+
+        /// <summary>Records a failure. Returns true when THIS failure triggered the lockout.</summary>
+        public bool RecordFailure(string endpoint)
+        {
+            lock (_lock)
+            {
+                var now = DateTimeOffset.UtcNow;
+                if (!_entries.TryGetValue(endpoint, out var e)) { e = new Entry(); _entries[endpoint] = e; }
+                if (e.LockedUntil > now) return false; // already locked; don't extend on every hit
+                e.Failures.RemoveAll(t => now - t > Window);
+                e.Failures.Add(now);
+                if (e.Failures.Count >= MaxFailures)
+                {
+                    e.LockedUntil = now.Add(Lockout);
+                    e.Failures.Clear();
+                    return true;
+                }
+                return false;
+            }
+        }
     }
 }
