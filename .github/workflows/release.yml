@@ -1083,7 +1083,8 @@ jobs:
           & $iscc "/O$scratch\out" "$scratch\src\installer\nova-clean.iss"
           if ($LASTEXITCODE -ne 0) { throw "scratch ISCC failed with exit code $LASTEXITCODE" }
           $setup = Get-ChildItem "$scratch\out\NovaClean-Setup-*.exe" | Select-Object -First 1
-          $p = Start-Process $setup.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=$scratch\install.log" -Wait -PassThru
+          $p = Start-Process $setup.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=$scratch\install.log" -PassThru
+          if (-not $p.WaitForExit(1200000)) { $p.Kill(); throw "INSTALLER LAW: the scratch installer did not exit within 1200s (its own verification budget is 420s, so this is a hang, not a slow verdict)" }
           "Scratch installer exit code: $($p.ExitCode)"
           $markerPath = Join-Path $env:ProgramFiles "NovaClean\install-verification.txt"
           if (-not (Test-Path $markerPath)) { throw "INSTALLER LAW FAIL: the scratch installer wrote no verification marker at all" }
@@ -1093,10 +1094,34 @@ jobs:
           $logText = Get-Content "$scratch\install.log" -Raw
           if ($logText -notmatch "NOVACLEAN INSTALL VERIFICATION: FAIL") { throw "INSTALLER LAW FAIL: the scratch setup log does not record the verification failure" }
           "INSTALLER LAW: the broken scratch install was reported as FAILED by the installer itself, with the reason in the marker and the setup log."
+          # Cleanup is courtesy, NEVER a gate: the first full attempt
+          # proved the FAIL verdict in ~100 s and then hung for two
+          # hours in Start-Process -Wait on the scratch uninstaller —
+          # its _unins.tmp child waits on the broken service's SCM
+          # failure-action restart cycle (restart/5s/15s/60s against a
+          # corrupted exe) and on locks left by the earlier SMOKE 7/7
+          # uninstaller. So: disarm the failure actions first, start
+          # the uninstaller WITHOUT waiting (the SMOKE 7/7 pattern),
+          # poll briefly for deregistration, and force-remove the
+          # registration if it lingers. Nothing here may throw.
+          try {
+            sc.exe failure NovaCleanService actions= "" | Out-Null
+            sc.exe stop NovaCleanService | Out-Null
+          } catch { }
           $unins = Join-Path $env:ProgramFiles "NovaClean\unins000.exe"
           if (Test-Path $unins) {
-            $pu = Start-Process $unins -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
-            "Scratch uninstall exit code: $($pu.ExitCode)"
+            Start-Process $unins -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -PassThru | Out-Null
+            $deadline = (Get-Date).AddSeconds(120)
+            do {
+              Start-Sleep -Seconds 3
+              $svc = Get-Service NovaCleanService -ErrorAction SilentlyContinue
+            } while ($svc -and (Get-Date) -lt $deadline)
+            if ($svc) {
+              "Scratch uninstall still finishing after 120s; removing the service registration directly (job hygiene handles any files)."
+              sc.exe delete NovaCleanService | Out-Null
+            } else {
+              "Scratch uninstall completed: service deregistered."
+            }
           }
 
       - name: "Runner hygiene fallback (always, NON-gating): remove anything the gate left behind"
