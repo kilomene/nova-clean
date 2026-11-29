@@ -2,7 +2,7 @@
 
 All notable changes to NOVA Clean are documented here.
 
-## [0.9.1] — Owner-PC fix: data-dir ACL verification vs CREATOR OWNER materialization
+## [0.9.1] — Owner-PC fixes: CREATOR OWNER materialization + agent token store containment
 
 - **The bug (found on the owner's own PC, from the installed service's
   startup log).** Agent Access never worked on the owner's Dell: the
@@ -40,8 +40,40 @@ All notable changes to NOVA Clean are documented here.
   restarted, and the section asserts no ACL policy failure in the
   startup log, no degraded health, and a passing Phase 7 scripted agent
   session (via the test-only driver's new `--agent-session-only`
-  mode). The section was proven against the v0.9.0 code first, where
-  it failed at exactly that assertion.
+  mode). The section was proven against the unfixed code first, where
+  it failed at exactly that assertion. (Takeown alone was proven NOT
+  to reproduce the bug — the already-applied policy DACL verified
+  without re-application — so the section also stamps the logs DACL
+  into the exact materialized shape the owner's verifier rejected.)
+- **Second bug (same startup log, minutes later): the agent token
+  store could take the whole service down.** After the permission
+  repair work on the data directory, `agent-token.txt` could no longer
+  be read, and `AgentTokenStore`'s constructor threw
+  (`File.ReadAllText` in `EnsureExists`) straight out of `ServiceCore`
+  construction — the process exited before ScmHost ran, antivirus
+  protection included, over an agent-access file. The same machine
+  had started fine earlier that morning; the token file's state
+  changed during the repair work.
+- **Fix (`AgentTokenStore` containment).** Token store initialization
+  failure can never fail `ServiceCore` construction again. The store
+  catches initialization failure and reports it (`Healthy` /
+  `LastError`, the AgentAuditLog pattern); while unhealthy, pairing
+  fails closed (`Validate` false, `Current` empty, no file access on
+  the request path), `ServiceCore` holds the Agent API listener and
+  the tunnel down, health reports degraded, and the IPC agent status
+  carries `TokenStoreHealthy` / `TokenStoreError` with the reason.
+  Scanning, monitoring, quarantine and local IPC run normally. A
+  successful `Rotate()` after the file becomes writable restores
+  health without a restart. DPAPI migration for the readable case is
+  unchanged, and corrupt content in a writable directory still
+  self-heals with a fresh token, exactly as before.
+- **Regression coverage (token store).** New tests pin the contract:
+  a locked token file, a directory in the token file's place, and a
+  read-only garbage token file all construct without throwing and
+  fail closed; a locked file at the `ServiceCore` level still
+  constructs, reports the degradation in the IPC agent status, and
+  shows degraded health; healthy stores pair, rotate and self-heal
+  exactly as before.
 - **Secondary (same owner-PC evidence).** The owner's service took
   about 151 seconds to start, so Start-Service reported failure while
   the process later came up. The SCM host now heartbeats START_PENDING
