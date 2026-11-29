@@ -43,6 +43,8 @@
               </StackPanel>
             </Border>
           </Grid>
+          <TextBlock Text="{Binding CoverageLine}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,14,0,0"/>
+          <TextBlock Text="{Binding FinalStatusText}" Style="{StaticResource Nova.Text.Body}" Margin="0,6,0,0"/>
           <StackPanel Orientation="Horizontal" Margin="0,18,0,0">
             <Button Content="Cancel scan" Style="{StaticResource Nova.Button.Danger}" Command="{Binding CancelCommand}" Margin="0,0,8,0"/>
             <Button Content="Back to Scan Center" Style="{StaticResource Nova.Button.Secondary}" Command="{Binding BackCommand}"/>
