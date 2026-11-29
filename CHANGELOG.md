@@ -2,6 +2,77 @@
 
 All notable changes to NOVA Clean are documented here.
 
+## [0.3.0] — Phase 2 — real offline detection engine
+
+Phase 2 closes audit finding P1-017: the signature database is no longer
+a test-only artifact. A signed, versioned definitions package is wired
+into the actual service scan path, end to end.
+
+### Detection database (real, verified, bundled)
+- **Signed package format (`defdb` v2):** one self-describing file —
+  version, monotonic counter, created/expiry days, hash rules and
+  byte-pattern rules carrying severity, classification (malware / PUA),
+  family and source — closed by a content SHA-256 and an **Ed25519
+  signature**. The loader validates every rule strictly; any failure
+  rejects the whole package.
+- **Pure-Rust Ed25519 + SHA-512** (std-only, zero new dependencies;
+  RFC 8032 test vectors in the suite). The product ships only the
+  verification key; the signing seed lives in the offline release vault
+  and is never in the repo or installer. Signing happens with the
+  vault-only `novaclean-defsign` tool, which is not staged into the
+  installer.
+- **Bundled seed package** (`signatures/defs.db`, version 2026.11.29,
+  counter 1; 3 hash + 6 pattern rules) ships in the installer into the
+  ACL-protected definitions store, so a fully offline install scans
+  with verified definitions from first start. Content policy: the
+  public EICAR test standard plus synthetic Nova-authored test families
+  only — **no real-world malware coverage is claimed** (see
+  docs/DEFINITIONS.md).
+- **Service health reports the truth:** definitions version, state
+  (current / expired / recovered-previous / missing / invalid) and the
+  verified rule count come from the engine's own verifier. A package
+  that did not verify reports no version.
+
+### Signed update architecture
+- Staged packages at `%ProgramData%\NovaClean\updates\definitions-package.db`
+  are verified and **atomically activated** by the update check
+  (temp-write, fsync, rename), with the outgoing package kept as
+  `defs.previous.db`. **Rollback protection:** counters must strictly
+  increase; replays/downgrades are refused. A corrupted active package
+  self-heals from the previous verified package at load and reports the
+  recovery. Expired packages still scan but report `expired`.
+
+### Scan path and classification
+- **Persistent engine session:** the service talks to the engine over a
+  long-lived `serve` process (definitions loaded once, verified), with
+  the Phase 1 one-shot process as a one-way fallback — no
+  process-per-file in the normal path. Timeouts/cancellation keep the
+  P1-009 discipline (process-tree kill).
+- **Classification kept separate:** engine results now carry
+  classification (malware / pua / suspicious / clean / partial /
+  unknown) and a 0–100 confidence (hash 100, pattern 95, heuristic =
+  score). PUA verdicts are detections in their own class — recorded by
+  scans, reported (not auto-quarantined) by the real-time monitor.
+- **Hash lookup is O(1)** (index over hash rules); oversized files are
+  hash-only via streaming in both the batch scanner and the engine's
+  scan-file path — large files are never loaded whole.
+- **Archive accounting fix (found by Phase 2 measurement):** ZIP/TAR
+  extraction stopped at the entry cap silently dropped the remaining
+  entries from coverage accounting, so a 6,000-entry archive scanned
+  "clean" after inspecting 4,096. Remaining entries are now counted as
+  unscanned (EOCD total with header-walk fallback) and the verdict is
+  Partial, never clean. Regression test included.
+
+### Measurement (Phase 2 harness, `examples/bench_defs.rs`)
+Measured on the build VM (Linux, ~1.5 shared vCPU), signed seed DB:
+malware-class signature fixtures **8/8 detected**, PUA fixtures **2/2
+classified PUA**, clean corpus of 603 files: **0 signature false
+positives** (1 heuristic flag, reported separately); serve-path
+throughput **≈8,000 files/s, ≈32 MB/s**; deflate bomb (200 MB zeros)
+bounded to Partial in ~6 ms; peak RSS ≈ 41 MB. Full table in
+tests/performance/BENCHMARK_RESULTS.md. These numbers describe the
+synthetic corpus only — no competitive detection is claimed.
+
 ## [0.2.0] — Phase 1 — security foundation
 
 Phase 1 corrected the findings of the Phase 1 audit: the security
