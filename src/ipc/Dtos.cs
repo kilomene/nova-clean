@@ -104,6 +104,10 @@ public sealed class HealthResult
     public string DefinitionsStatus { get; set; } = "";
     /// <summary>Phase 2: total verified rules (hash + pattern) in the active definitions package.</summary>
     public int DefinitionRuleCount { get; set; }
+    /// <summary>v0.9.1: the P1-002 data-directory DACL policy state, exposed so the desktop's first-run self check can report the data dir security item precisely instead of inferring it from the degraded flag. True on pre-v0.9.1 services only when the field is absent — the desktop treats a missing field as unknown, not as secure.</summary>
+    public bool DataDirSecure { get; set; }
+    /// <summary>v0.9.1: why the data-dir DACL policy check failed, when DataDirSecure is false.</summary>
+    public string? DataDirSecurityError { get; set; }
     /// <summary>USER-MODE layered monitoring state. This is NOT kernel/minifilter interception.</summary>
     public MonitorState Monitor { get; set; } = new MonitorState();
     public GuardState Guards { get; set; } = new GuardState();
@@ -444,12 +448,12 @@ public sealed class SettingsDto
     public string ScheduledScanTime { get; set; } = "02:00";
     public bool CloudReputation { get; set; }
     public string[] Exclusions { get; set; } = Array.Empty<string>();
-    /// <summary>Phase 9: owner opt-in for the localhost Agent Access API. Default false.</summary>
-    public bool AgentAccessEnabled { get; set; }
+    /// <summary>Phase 9: the localhost Agent Access API. Default TRUE since v0.9.1 (owner order 2026-11-29: "it is supposed to be automatically on") — the initializer matters for the same reason as UsbScanOnConnect below: a state payload lacking this key must not silently turn Agent Access off. The kill switch and the fail-secure gates still hold the listener down; remote EXECUTION still needs the owner's per-plan consent.</summary>
+    public bool AgentAccessEnabled { get; set; } = true;
     /// <summary>Run one quick scan automatically when the service starts (boot/quick-start scan). Default false.</summary>
     public bool BootScanEnabled { get; set; }
-    /// <summary>Phase 9 tunnel milestone: owner opt-in for the Cloudflare tunnel supervisor. Default false.</summary>
-    public bool AgentTunnelEnabled { get; set; }
+    /// <summary>Phase 9 tunnel milestone: the Cloudflare tunnel supervisor. Default TRUE since v0.9.1 (owner order, same as AgentAccessEnabled): with the tunnel config files present in the tunnel folder the tunnel comes up on its own at service start; without them the supervisor reports not-configured and the Agent Access screen says plainly that the files are missing.</summary>
+    public bool AgentTunnelEnabled { get; set; } = true;
     /// <summary>Public tunnel hostname (owner decision 2026-11-28). The DNS record is created at install time, never by the app.</summary>
     public string AgentTunnelHostname { get; set; } = "win-agt.novamail.store";
     /// <summary>Phase 3: Full Scan also enumerates ready removable volumes (USB drives). Default false; the choice and its effect are always visible in the coverage report.</summary>
