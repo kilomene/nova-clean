@@ -2,6 +2,59 @@
 
 All notable changes to NOVA Clean are documented here.
 
+## [0.6.0] — Phase 5 — offline recovery & trusted remediation
+
+- **Persistence investigation (live + offline).** Services, drivers,
+  scheduled tasks, startup entries, registry Run/RunOnce, IFEO
+  debuggers, AppInit_DLLs, Winlogon shell values, hosts entries,
+  Defender configuration/exclusions and WMI persistence indicators,
+  collected as evidence with classifications
+  (attributed-to-detection / suspicious-location /
+  known-system-location / unattributed) and a written reason per entry.
+  Nothing is condemned on presence alone. Offline collection parses
+  registry hives with a new read-only, bounds-checked `regf` reader —
+  there is no code path that writes an offline hive.
+- **The Rust total-clean remediation engine is wired into the shipped
+  service** (trace map, ordered plan, confirmed-only policy, trace
+  recount), closing the Phase 1 audit's disconnection finding.
+  Heuristic-only detections are refused at proposal time and stay on
+  the quarantine + owner-confirm path.
+- **Gate-bound execution.** Plans execute only through the Phase 1
+  approval gate (owner consent, 15-minute expiry, single use) with a
+  new per-action identity re-verification: every target's hash/identity
+  is re-checked at execution, and the gate fails closed when no
+  re-verification is wired. Execution journals a backup before every
+  change; services are stopped + disabled, never deleted; detected
+  files are quarantined, never deleted.
+- **Post-clean verification with honest states:**
+  remediated-verified / remediated-unverified / partially-remediated /
+  verification-incomplete, from an engine trace recount + rescan +
+  quarantine integrity re-hash. Rollback replays the journal
+  (persistence/settings/services restored; quarantined files are NOT
+  auto-restored).
+- **Offline recovery.** A target-local store on the non-running
+  installation (`<target>\NovaCleanRecovery\`) with the live store's
+  hash discipline; offline scanning with the same signed definitions;
+  registry persistence becomes pending-boot proposals requiring
+  re-verification and fresh owner consent on the booted system.
+- **Standalone recovery tool** (`NovaClean.Recovery.exe`, installed in
+  `{app}\recovery\`): verifies its components against a build-time
+  SHA-256 manifest before running (tamper = refusal, proven in the
+  release gate), and its `execute` requires the operator to confirm
+  the threat file's exact current SHA-256.
+- **Severe-compromise path.** Attributed drivers, disabled security
+  services, a missing bootloader, or clustered tamper signals produce
+  a plain severe-compromise assessment with evidence-preservation,
+  trusted-media and clean-reinstall guidance instead of an in-place
+  clean claim.
+- **Desktop:** a Recovery & offline remediation card on the Protection
+  screen (investigation, plan build, execute-after-approval, rollback,
+  offline target tools, severe banner) fed only by real service data.
+- **Not built (documented in docs/RECOVERY.md):** bootable WinRE/USB
+  media creation and WinRE integration. The verifiable recovery core
+  is built; the boot-media step is precise remaining work gated on the
+  production signing pipeline.
+
 ## [0.5.0] — Phase 4 — real-time protection
 
 Real-time protection becomes layered user-mode monitoring (still
