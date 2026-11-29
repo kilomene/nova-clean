@@ -28,6 +28,14 @@ public sealed class ServiceCore
     public TunnelSupervisor Tunnel { get; }
     /// <summary>Phase 3: the separate, labelled process inspection (metadata only — never a memory scan).</summary>
     public ProcessInspector Processes { get; }
+    /// <summary>Phase 4: multi-signal ransomware guard (scoring, incidents, containment).</summary>
+    public RansomwareGuard Guard { get; }
+    /// <summary>Phase 4: process-start observation layer (execution observation — not blocking).</summary>
+    public ProcessWatch ProcessWatch { get; }
+    /// <summary>Phase 4: removable-media monitor (arrival, autorun inspection, scan-on-connect, immunization).</summary>
+    public RemovableMediaMonitor Removable { get; }
+    /// <summary>Phase 4: self-protection integrity verification of the product's own files.</summary>
+    public SelfProtection SelfProtection { get; }
 
     /// <summary>P1-002: false when the data-dir DACL could not be brought into policy at startup (fail-secure: no Agent API, no tunnel).</summary>
     public bool DataDirSecure { get; private set; }
@@ -57,6 +65,43 @@ public sealed class ServiceCore
         AgentApi = new AgentApiServer(this, Tokens, AgentAudit);
         Tunnel = new TunnelSupervisor(dataDir, AgentAudit);
         Processes = new ProcessInspector();
+        // Phase 4 components. The guard's containment is delegated so the
+        // guard itself never touches a file except its incident log:
+        // quarantine is the QuarantineStore's journaled path, suspension
+        // is ProcessSuspender, attribution comes from the process watch.
+        Guard = new RansomwareGuard(dataDir, Log);
+        ProcessWatch = new ProcessWatch();
+        Removable = new RemovableMediaMonitor(new DriveInfoRemovableProvider(), Log);
+        SelfProtection = new SelfProtection(dataDir, AppContext.BaseDirectory);
+        Monitor.Guard = Guard;
+        Guard.QuarantineFile = path =>
+        {
+            if (!File.Exists(path)) return "skipped " + path + " (no longer present)";
+            var item = Quarantine.Add(path, "Ransomware guard containment (multi-signal incident)");
+            return "quarantined " + path + " (quarantine id " + item.Id + ")";
+        };
+        Guard.SuspendProcess = pid => ProcessSuspender.TrySuspend(pid);
+        Guard.AttributionCandidates = () => ProcessWatch.RecentStarts(TimeSpan.FromSeconds(120))
+            .Select(p => (p.Pid, p.Name, p.ExePath)).ToArray();
+        Guard.WatchedFoldersProvider = () => Monitor.WatchedFolders;
+        ProcessWatch.OnProcessStart = OnProcessStarted;
+        Removable.ScanOnConnectEnabled = () => State.GetSettings().UsbScanOnConnect;
+        Removable.OnArrivalScan = (volume, findings) =>
+        {
+            try
+            {
+                var st = Scans.Start("custom", new[] { volume.Root });
+                return "scan started for " + volume.Root + " (scan state: " + st.State + ")";
+            }
+            catch (InvalidOperationException ex)
+            {
+                return "deferred: " + ex.Message + " Scan this volume from Scan Center when the current scan finishes.";
+            }
+            catch (ArgumentException ex)
+            {
+                return "deferred: " + ex.Message;
+            }
+        };
         if (State.LoadDegraded)
         {
             // P1-019: never absorb a corrupt/tampered state file silently.
@@ -132,6 +177,17 @@ public sealed class ServiceCore
         }
         Log.Append("service", "NOVA Clean service starting. Engine: " + Engine.State +
             ". Engine path: " + (Engine.ResolvedPath ?? "(not found)") + ".");
+        // Phase 4 §4: self-protection — verify the product's own files
+        // against the integrity baseline (created on first start). A
+        // tamper result is logged as a SECURITY event and degrades health;
+        // it does not stop the service (an antivirus that refuses to run
+        // when tampered would hand the attacker a denial of service).
+        SelfProtection.VerifyAtStartup();
+        if (SelfProtection.Status == "tamper-detected")
+            Log.Append("service", "SECURITY: self-protection integrity check FAILED — " + SelfProtection.Detail);
+        else
+            Log.Append("service", "Self-protection integrity: " + SelfProtection.Status + " — " + SelfProtection.Detail);
+        TraceStartup("Self-protection: " + SelfProtection.Status + ".");
         ApplySettingsSideEffects();
         Scans.StartScheduler();
         // Boot/quick-start scan (owner option, default off): one quick scan
@@ -160,6 +216,8 @@ public sealed class ServiceCore
         try { Tunnel.Stop(); } catch (Exception) { }
         try { AgentApi.Stop(); } catch (Exception) { }
         Sessions.RevokeAll();
+        try { ProcessWatch.Stop(); } catch (Exception) { }
+        try { Removable.Stop(); } catch (Exception) { }
         try { Monitor.Stop(); } catch (Exception) { }
         try { Scans.DisposeScheduler(); } catch (Exception) { }
         Gate.Clear();
@@ -264,6 +322,49 @@ public sealed class ServiceCore
     public void RequestStop() { _stopSignal.Set(); }
     public void WaitForStop() { _stopSignal.Wait(); }
 
+    /// <summary>
+    /// Phase 4: a process started. Sabotage-tool names feed the ransomware
+    /// guard (a signal — never sufficient alone). Executables in high-risk
+    /// locations (watched folders, the temp directory) are scanned on
+    /// sight through the persistent engine path; a malicious verdict is
+    /// reported and quarantine is attempted — it will usually fail while
+    /// the process runs, and that failure is reported, not hidden.
+    /// </summary>
+    private void OnProcessStarted(ObservedProcessStart info)
+    {
+        var settings = State.GetSettings();
+        if (settings.RansomwareGuardEnabled)
+            Guard.ObserveProcessStart(info.Name);
+        if (info.ExePath == null || !Engine.Available) return;
+        bool highRisk = Monitor.WatchedFolders.Any(w => FullScanWalker.IsUnder(info.ExePath, w))
+            || FullScanWalker.IsUnder(info.ExePath, Path.GetTempPath());
+        if (!highRisk) return;
+        try
+        {
+            var verdict = Engine.ScanFile(info.ExePath);
+            if (verdict.Verdict == "malicious")
+            {
+                Log.Append("detection", "A process started from a malicious executable (" +
+                    (verdict.Name.Length > 0 ? verdict.Name : "malicious file") + ", pid " + info.Pid +
+                    "). Attempting quarantine of the executable.", info.ExePath);
+                try
+                {
+                    var item = Quarantine.Add(info.ExePath, "Process-start detection (user-mode observation): " + verdict.Name);
+                    Log.Append("detection", "Malicious process executable quarantined (id " + item.Id + ").", info.ExePath);
+                }
+                catch (Exception ex)
+                {
+                    Log.Append("detection", "Malicious process executable could NOT be quarantined (it is likely locked by the running process): " +
+                        ex.Message + ". The process (pid " + info.Pid + ") is still running — user-mode monitoring cannot stop it.", info.ExePath);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Append("monitor", "Process-start scan failed: " + ex.Message, info.ExePath);
+        }
+    }
+
     /// <summary>Applies the live side effects of the current settings: monitor on/off, Agent API on/off.</summary>
     public void ApplySettingsSideEffects()
     {
@@ -272,6 +373,15 @@ public sealed class ServiceCore
             Monitor.Start();
         else if (!settings.RealTimeProtection && Monitor.Running)
             Monitor.Stop();
+        // Phase 4 layers ride on the real-time protection master switch.
+        if (settings.RealTimeProtection && settings.ProcessWatchEnabled && !ProcessWatch.Running)
+            ProcessWatch.Start();
+        else if ((!settings.RealTimeProtection || !settings.ProcessWatchEnabled) && ProcessWatch.Running)
+            ProcessWatch.Stop();
+        if (settings.RealTimeProtection && !Removable.Running)
+            Removable.Start();
+        else if (!settings.RealTimeProtection && Removable.Running)
+            Removable.Stop();
         ReconcileAgentListener();
         ReconcileTunnel();
     }
@@ -324,6 +434,7 @@ public sealed class ServiceCore
             // log and in DataDirSecurityError / State.LoadError.
             ServiceState = (monitorIntended && !Monitor.Running) || !DataDirSecure || State.LoadDegraded
                 || Monitor.State == "degraded" || !Gate.AuditLogHealthy
+                || SelfProtection.Status == "tamper-detected"
                 ? "degraded" : "running",
             // The service reports its OWN assembly version — a hardcoded
             // literal here still said "0.1.1" in the 0.1.2 build (caught
@@ -339,17 +450,36 @@ public sealed class ServiceCore
             Monitor = new MonitorState
             {
                 Running = Monitor.Running,
-                Mode = "user-mode-filesystem-watcher",
+                Mode = "user-mode-layered",
                 WatchedFolders = Monitor.WatchedFolders,
-                DroppedEventCount = Monitor.DroppedCount
+                DroppedEventCount = Monitor.DroppedCount,
+                OverflowEventCount = Monitor.OverflowCount,
+                ReconciledEventCount = Monitor.ReconciledCount,
+                LastReconciliationUtc = Monitor.LastSweepUtc,
+                ProcessWatchRunning = ProcessWatch.Running,
+                RemovableMediaRunning = Removable.Running
             },
             Guards = new GuardState
             {
-                // The behavioural guard lives inside the user-mode monitor; it
-                // runs exactly when the monitor runs. No driver, no blocking.
-                RansomwareGuardRunning = Monitor.Running,
-                RansomwareGuardMode = "user-mode-behavioural",
-                RansomwareGuardNote = "User-mode observation only. NOVA Clean has no kernel driver and cannot block writes before they happen."
+                // The multi-signal guard is fed by the layered monitor; it
+                // scores only while monitoring runs and the owner has it
+                // enabled. No driver, no blocking — containment is reactive.
+                RansomwareGuardRunning = Monitor.Running && settings.RansomwareGuardEnabled,
+                RansomwareGuardMode = "user-mode-behavioural-multisignal",
+                RansomwareGuardNote = "User-mode observation only. NOVA Clean has no kernel driver and cannot block writes before they happen. Containment is reactive: quarantine (reversible) and process suspension after a multi-signal incident.",
+                CurrentScore = Guard.CurrentScore,
+                AlertThreshold = RansomwareScorer.AlertThreshold,
+                IncidentThreshold = RansomwareScorer.IncidentThreshold,
+                IncidentCount = Guard.IncidentCount,
+                LastIncidentUtc = Guard.LastIncidentUtc
+            },
+            SelfProtection = new SelfProtectionState
+            {
+                Status = SelfProtection.Status,
+                Detail = SelfProtection.Detail,
+                CheckedCount = SelfProtection.CheckedCount,
+                TamperedEntries = SelfProtection.TamperedEntries,
+                LastCheckUtc = SelfProtection.LastCheckUtc
             },
             QuarantineCount = Quarantine.Count,
             UtcNow = DateTimeOffset.UtcNow
