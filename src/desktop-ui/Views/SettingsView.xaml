@@ -64,6 +64,30 @@
             </StackPanel>
             <ToggleButton Grid.Column="1" Style="{StaticResource Nova.Toggle}" IsChecked="{Binding ScanLowPriority}" VerticalAlignment="Center"/>
           </Grid>
+          <Grid Margin="0,12,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <StackPanel>
+              <TextBlock Text="Ransomware guard (multi-signal)" Style="{StaticResource Nova.Text.Body}"/>
+              <TextBlock Text="Behavioural scoring of rename/write bursts, extension churn, high-entropy writes, ransom notes, backup deletion and sabotage tools. Containment (quarantine + process suspension) needs a high score from at least two different signals — never one signal alone, and nothing is ever deleted." Style="{StaticResource Nova.Text.Caption}"/>
+            </StackPanel>
+            <ToggleButton Grid.Column="1" Style="{StaticResource Nova.Toggle}" IsChecked="{Binding RansomwareGuardEnabled}" VerticalAlignment="Center"/>
+          </Grid>
+          <Grid Margin="0,12,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <StackPanel>
+              <TextBlock Text="Process-start observation" Style="{StaticResource Nova.Text.Body}"/>
+              <TextBlock Text="Watches for newly started processes and scans their executables on sight when they run from watched folders or Temp. Observation only — user-mode monitoring cannot block a process from starting." Style="{StaticResource Nova.Text.Caption}"/>
+            </StackPanel>
+            <ToggleButton Grid.Column="1" Style="{StaticResource Nova.Toggle}" IsChecked="{Binding ProcessWatchEnabled}" VerticalAlignment="Center"/>
+          </Grid>
+          <Grid Margin="0,12,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <StackPanel>
+              <TextBlock Text="USB: scan on connect" Style="{StaticResource Nova.Text.Body}"/>
+              <TextBlock Text="When a removable drive connects, inspect its autorun artefacts and scan the volume. Immunization is separate and always manual, on the Protection screen." Style="{StaticResource Nova.Text.Caption}"/>
+            </StackPanel>
+            <ToggleButton Grid.Column="1" Style="{StaticResource Nova.Toggle}" IsChecked="{Binding UsbScanOnConnect}" VerticalAlignment="Center"/>
+          </Grid>
         </StackPanel>
       </Border>
 
