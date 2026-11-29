@@ -26,7 +26,8 @@ public static class PipeAuthorization
     {
         Protocol.CmdHealth, Protocol.CmdScanStatus, Protocol.CmdQuarantineList,
         Protocol.CmdEventsList, Protocol.CmdSettingsGet, Protocol.CmdAgentStatus,
-        Protocol.CmdProcessInspect, Protocol.CmdProtectionIncidents, Protocol.CmdUsbList
+        Protocol.CmdProcessInspect, Protocol.CmdProtectionIncidents, Protocol.CmdUsbList,
+        Protocol.CmdRecoveryInvestigate, Protocol.CmdRecoveryStatus
     };
 
     /// <summary>Commands restricted to SYSTEM / Administrators / the recorded owner SID.</summary>
@@ -35,7 +36,9 @@ public static class PipeAuthorization
         Protocol.CmdSettingsSet, Protocol.CmdScanStart, Protocol.CmdScanCancel,
         Protocol.CmdQuarantineRestore, Protocol.CmdQuarantineDelete, Protocol.CmdUpdatesCheck,
         Protocol.CmdAgentConsent, Protocol.CmdAgentKillSwitch, Protocol.CmdAgentRotateToken,
-        Protocol.CmdAgentAudit, Protocol.CmdUsbImmunize
+        Protocol.CmdAgentAudit, Protocol.CmdUsbImmunize,
+        Protocol.CmdRecoveryPlan, Protocol.CmdRecoveryExecute, Protocol.CmdRecoveryRollback,
+        Protocol.CmdRecoveryOfflineInvestigate, Protocol.CmdRecoveryOfflinePlan
     };
 
     /// <summary>True when <paramref name="command"/> is in the privileged tier.</summary>
@@ -353,6 +356,24 @@ public sealed class IpcServer
                     });
                 case Protocol.CmdUsbImmunize:
                     return IpcResponse.Success(id, HandleUsbImmunize(request));
+                case Protocol.CmdRecoveryInvestigate:
+                    NoPayload(request);
+                    return IpcResponse.Success(id, _core.Remediation.InvestigateLive());
+                case Protocol.CmdRecoveryStatus:
+                    NoPayload(request);
+                    return IpcResponse.Success(id, _core.Remediation.Status(
+                        _core.SelfProtection.Status + " — " + _core.SelfProtection.Detail));
+                case Protocol.CmdRecoveryPlan:
+                    return IpcResponse.Success(id, HandleRecoveryPlan(request));
+                case Protocol.CmdRecoveryExecute:
+                    return IpcResponse.Success(id, HandleRecoveryExecute(request));
+                case Protocol.CmdRecoveryRollback:
+                    NoPayload(request);
+                    return IpcResponse.Success(id, HandleRecoveryRollback());
+                case Protocol.CmdRecoveryOfflineInvestigate:
+                    return IpcResponse.Success(id, HandleOfflineInvestigate(request));
+                case Protocol.CmdRecoveryOfflinePlan:
+                    return IpcResponse.Success(id, HandleOfflinePlan(request));
                 default:
                     return IpcResponse.Error(id, ErrorCodes.UnknownCommand, "Unknown command: " + request.Command);
             }
@@ -599,6 +620,80 @@ public sealed class IpcServer
             "Owner rotated the Agent API token from the local UI. The previous token is invalid.");
         _core.Log.Append("service", "Agent Access token rotated by owner.");
         return _core.BuildAgentStatus();
+    }
+
+    // ---- Phase 5: recovery & remediation handlers ----
+
+    private AgentStatusResult HandleRecoveryPlan(IpcRequest request)
+    {
+        var payload = RequirePayload<RecoveryPlanPayload>(request);
+        if (string.IsNullOrWhiteSpace(payload.DetectionPath) || payload.DetectionPath.Length > 1024)
+            throw new RequestException(ErrorCodes.InvalidField, "recovery.plan requires a detectionPath from the last scan's detections.");
+        try
+        {
+            var plan = _core.Remediation.ProposeLivePlan(payload.DetectionPath);
+            _core.AgentAudit.Append("allowed", "IPC", "recovery.plan",
+                "Remediation plan proposed for '" + payload.DetectionPath + "' (plan " + plan.PlanId + "). Execution still requires owner consent.");
+            return _core.BuildAgentStatus();
+        }
+        catch (ArgumentException ex) { throw new RequestException(ErrorCodes.InvalidField, ex.Message); }
+        catch (InvalidOperationException ex) { throw new RequestException(ErrorCodes.Conflict, ex.Message); }
+    }
+
+    private RecoveryExecuteResult HandleRecoveryExecute(IpcRequest request)
+    {
+        var payload = RequirePayload<RecoveryExecutePayload>(request);
+        if (string.IsNullOrWhiteSpace(payload.PlanId))
+            throw new RequestException(ErrorCodes.InvalidField, "recovery.execute requires a planId.");
+        try
+        {
+            var result = _core.Remediation.Execute(payload.PlanId);
+            _core.AgentAudit.Append("executed", "IPC", "recovery.execute",
+                "Remediation plan " + payload.PlanId + " executed: verification " + result.VerificationState +
+                ", traces remaining " + result.TracesRemaining + ".");
+            return result;
+        }
+        catch (ArgumentException ex) { throw new RequestException(ErrorCodes.InvalidField, ex.Message); }
+        catch (InvalidOperationException ex)
+        {
+            _core.AgentAudit.Append("refused", "IPC", "recovery.execute",
+                "Remediation plan " + payload.PlanId + " refused: " + ex.Message);
+            throw new RequestException(ErrorCodes.Conflict, ex.Message);
+        }
+    }
+
+    private RecoveryRollbackResult HandleRecoveryRollback()
+    {
+        var result = _core.Remediation.RollbackLast();
+        _core.AgentAudit.Append(result.Ok ? "executed" : "refused", "IPC", "recovery.rollback",
+            "Remediation rollback: " + result.Message);
+        return result;
+    }
+
+    private InvestigationResult HandleOfflineInvestigate(IpcRequest request)
+    {
+        var payload = RequirePayload<OfflineTargetPayload>(request);
+        try
+        {
+            return _core.Remediation.InvestigateOffline(payload.TargetRoot);
+        }
+        catch (ArgumentException ex) { throw new RequestException(ErrorCodes.InvalidField, ex.Message); }
+    }
+
+    private AgentStatusResult HandleOfflinePlan(IpcRequest request)
+    {
+        var payload = RequirePayload<OfflinePlanPayload>(request);
+        if (string.IsNullOrWhiteSpace(payload.ThreatPath) || payload.ThreatPath.Length > 1024)
+            throw new RequestException(ErrorCodes.InvalidField, "recovery.offlinePlan requires a threatPath from the offline scan's detections.");
+        try
+        {
+            var plan = _core.Remediation.ProposeOfflinePlan(payload.TargetRoot, payload.ThreatPath);
+            _core.AgentAudit.Append("allowed", "IPC", "recovery.offlinePlan",
+                "Offline remediation plan proposed for target '" + payload.TargetRoot + "' (plan " + plan.PlanId + "). Execution still requires owner consent.");
+            return _core.BuildAgentStatus();
+        }
+        catch (ArgumentException ex) { throw new RequestException(ErrorCodes.InvalidField, ex.Message); }
+        catch (InvalidOperationException ex) { throw new RequestException(ErrorCodes.Conflict, ex.Message); }
     }
 
     private AgentAuditResult HandleAgentAudit(IpcRequest request)
