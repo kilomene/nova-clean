@@ -31,7 +31,13 @@ public sealed class UpdatesViewModel : ViewModelBase
             EngineVersion = health.EngineAvailable
                 ? (health.EngineVersion.Length > 0 ? health.EngineVersion : "Available (version not reported)")
                 : "Not installed — " + health.EngineState;
-            DefinitionsVersion = health.DefinitionsVersion.Length > 0 ? health.DefinitionsVersion : "Not reported";
+            // Phase 2: the definitions line reports the VERIFIED package
+            // version, its signature-verification state and its rule count
+            // — all from the service health, all engine-verified. A package
+            // that did not verify reports its honest state, never a version.
+            DefinitionsVersion = health.DefinitionsVersion.Length > 0
+                ? health.DefinitionsVersion + " · " + health.DefinitionRuleCount + " verified rules · state: " + health.DefinitionsStatus
+                : "No verified definitions package — state: " + (health.DefinitionsStatus.Length > 0 ? health.DefinitionsStatus : "not reported");
             ServiceVersion = (health.ServiceVersion.Length > 0 ? "v" + health.ServiceVersion : "—") +
                 " · state: " + health.ServiceState + " · protocol " + health.ProtocolVersion;
         });
