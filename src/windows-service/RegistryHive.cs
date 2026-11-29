@@ -220,13 +220,21 @@ public sealed class RegistryHive : IDisposable
         // instead of UTF-16LE. (Some write-ups misplace this flag; 0x02 is
         // where every real hive and the regfi/chntpw parsers read it.)
         ushort flags = ReadU16(p + 0x02);
-        // Stable counts/offsets are used; the volatile twins at 0x10/0x18/
-        // 0x20/0x24 describe the in-memory state at last mount and are not
-        // trustworthy on a dead disk.
+        // Field layout verified byte-by-byte against real `reg save`
+        // hives (the Phase 5 gate fixtures): subkey count/list at
+        // 0x14/0x1C, value count/list at 0x24/0x28. The volatile twins
+        // (0x10, 0x18, 0x20) describe the in-memory state at last mount —
+        // real hives carry 0xFFFFFFFF there — and 0x2C is the security
+        // cell offset; neither is trustworthy on a dead disk. An earlier
+        // revision read the value fields at 0x28/0x2C, which made every
+        // real hive's root key "claim 4294967295 values" and rendered
+        // offline collection blind; the synthetic test writer shared the
+        // wrong offsets, so the unit tests could not see it. The gate's
+        // real-hive fixtures caught it.
         uint subkeyCount = ReadU32(p + 0x14);
         uint subkeyListOffset = ReadU32(p + 0x1C);
-        uint valueCount = ReadU32(p + 0x28);
-        uint valueListOffset = ReadU32(p + 0x2C);
+        uint valueCount = ReadU32(p + 0x24);
+        uint valueListOffset = ReadU32(p + 0x28);
         if (subkeyCount > MaxSubkeysPerKey)
             throw new InvalidDataException($"Key at offset 0x{cellOffset:X} claims {subkeyCount} subkeys, over the {MaxSubkeysPerKey} cap.");
         if (valueCount > MaxValuesPerKey)
