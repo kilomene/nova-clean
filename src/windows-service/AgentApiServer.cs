@@ -368,6 +368,44 @@ public sealed class AgentApiServer
             TryWrite(context, 400, ErrorJson("invalid_request", "Body must be JSON with a 'planId' field."));
             return;
         }
+        // Phase 5: a remediation plan (built by the engine's trace map and
+        // proposed via recovery.plan / recovery.offlinePlan) executes
+        // through the remediation service — journaling, backups and
+        // post-clean verification live there. It consumes the gate itself,
+        // under exactly the same consent + identity rules.
+        if (_core.Remediation.HasContext(planId))
+        {
+            try
+            {
+                var outcome = _core.Remediation.Execute(planId);
+                _audit.Append("executed", method, path, "Remediation plan " + planId +
+                    " executed with owner consent: verification " + outcome.VerificationState +
+                    ", traces remaining " + outcome.TracesRemaining + ". Consent consumed.");
+                var remediationPayload = new Dictionary<string, object>
+                {
+                    { "planId", planId },
+                    { "executed", true },
+                    { "results", outcome.ActionResults },
+                    { "verificationState", outcome.VerificationState },
+                    { "tracesRemaining", outcome.TracesRemaining },
+                    { "remainingTraces", outcome.RemainingTraces },
+                    { "pendingBootActions", outcome.PendingBootActions },
+                    { "note", outcome.Message }
+                };
+                TryWrite(context, 200, JsonSerializer.SerializeToUtf8Bytes(remediationPayload, JsonOptions.Default));
+            }
+            catch (InvalidOperationException ex)
+            {
+                _audit.Append("refused", method, path, "Remediation execution refused: " + ex.Message);
+                TryWrite(context, 403, ErrorJson("approval_gate_closed", ex.Message));
+            }
+            catch (ArgumentException ex)
+            {
+                _audit.Append("denied", method, path, "Remediation execution refused: " + ex.Message);
+                TryWrite(context, 400, ErrorJson("invalid_request", ex.Message));
+            }
+            return;
+        }
         // The gate decides — and re-verifies plan expiry and every file
         // target's hash before consuming. The API holds no way to open it.
         if (!_core.Gate.TryConsumeForExecution(planId, out var actions, out string error))
