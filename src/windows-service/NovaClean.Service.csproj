@@ -10,7 +10,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>NovaClean.Service</RootNamespace>
     <AssemblyName>NovaCleanService</AssemblyName>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\ipc\NovaClean.Ipc.csproj" />
