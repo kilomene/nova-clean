@@ -1,5 +1,8 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Text;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -159,6 +162,27 @@ public static class SmokeTest
         /// <summary>A byte-tampered copy of the installed cloudflared was REFUSED by the service with a SHA-256 mismatch.</summary>
         public bool P6CloudflaredTamperRefused { get; set; }
         public string? P6TunnelTamperDetail { get; set; }
+        // ---- Phase 7: online intelligence, tunnel vocabulary, autonomous agent proofs ----
+        public bool Phase7Performed { get; set; }
+        /// <summary>Scripted agent session over the REAL localhost API: pair, scan start, scan status, investigate, plan propose, report — all answered 200 with the operation id echoed.</summary>
+        public bool P7AgentSessionOk { get; set; }
+        public string? P7SessionDetail { get; set; }
+        /// <summary>Executing the proposed plan WITHOUT owner consent was refused (403, approval gate closed).</summary>
+        public bool P7UnapprovedRefused { get; set; }
+        /// <summary>An out-of-set command was refused (404) and a direct quarantine delete was refused (403).</summary>
+        public bool P7OutOfSetRefused { get; set; }
+        /// <summary>The audit log (read back over IPC) contains every scripted operation under its operation id, session operations carrying identity + permission level.</summary>
+        public bool P7AuditComplete { get; set; }
+        /// <summary>A tampered definitions package served by the loopback mock source was rejected by the engine.</summary>
+        public bool P7UpdateTamperedRejected { get; set; }
+        /// <summary>The genuine seed package (counter equal to the active counter) served online was rejected as a downgrade/replay (StaleCounter).</summary>
+        public bool P7UpdateDowngradeRejected { get; set; }
+        /// <summary>With the mock source down, the check reported update-server-unavailable and the active definitions version did not move.</summary>
+        public bool P7UpdateServerDownOk { get; set; }
+        public string? P7UpdateDetail { get; set; }
+        /// <summary>Tunnel state vocabulary: "disabled" with the tunnel off; "not-configured" with it on and no owner tunnel config present.</summary>
+        public bool P7TunnelVocabularyOk { get; set; }
+        public string? P7TunnelStates { get; set; }
         public List<ShotResult> Screenshots { get; } = new List<ShotResult>();
         public bool CrashLogPresent { get; set; }
         public double WindowWidth { get; set; }
@@ -522,7 +546,7 @@ public static class SmokeTest
                     result.P6OnlineIntelligenceText = updatesVm.OnlineIntelligence;
                     result.P6OnlineIntelligenceOk =
                         updatesVm.ServiceState == "Online" &&
-                        updatesVm.OnlineIntelligence.Contains("Unavailable in this build") &&
+                        updatesVm.OnlineIntelligence.Contains("Not configured") &&
                         updatesVm.OnlineIntelligence.Contains("not an error");
                 }
                 else
@@ -636,6 +660,28 @@ public static class SmokeTest
                 " genuine=" + result.P6CloudflaredGenuineAccepted +
                 " tamperRefused=" + result.P6CloudflaredTamperRefused);
 
+            // ---- Phase 7. Online definitions channel + autonomous
+            // agent session + tunnel vocabulary, all against the real
+            // installed service. Runs last: it enables Agent Access and
+            // points the update source at a loopback mock, and restores
+            // every setting it touched before returning.
+            try
+            {
+                await RunPhase7(result, client);
+            }
+            catch (Exception ex)
+            {
+                result.Errors.Add("phase7 section failed: " + ex.GetType().Name + ": " + ex.Message);
+            }
+            Progress("phase7: session=" + result.P7AgentSessionOk +
+                " unapprovedRefused=" + result.P7UnapprovedRefused +
+                " outOfSetRefused=" + result.P7OutOfSetRefused +
+                " audit=" + result.P7AuditComplete +
+                " tampered=" + result.P7UpdateTamperedRejected +
+                " downgrade=" + result.P7UpdateDowngradeRejected +
+                " serverDown=" + result.P7UpdateServerDownOk +
+                " tunnelVocab=" + result.P7TunnelVocabularyOk);
+
             // ---- 3b. Sidebar alignment invariants ----
             CheckSidebar(result, window);
 
@@ -660,6 +706,9 @@ public static class SmokeTest
                 result.P5OfflinePendingOk && result.P5RecoveryVerifyOk && result.P5TamperRefused)) &&
             (!result.Phase6Performed || (result.P6OnlineIntelligenceOk && result.P6CloudflaredInstalled &&
                 result.P6CloudflaredGenuineAccepted && result.P6CloudflaredTamperRefused)) &&
+            (!result.Phase7Performed || (result.P7AgentSessionOk && result.P7UnapprovedRefused &&
+                result.P7OutOfSetRefused && result.P7AuditComplete && result.P7UpdateTamperedRejected &&
+                result.P7UpdateDowngradeRejected && result.P7UpdateServerDownOk && result.P7TunnelVocabularyOk)) &&
             (!result.QuarantineSeeded || result.QuarantineItemPresent) &&
             (shotsDir == null || (result.Screenshots.Count == 9 && result.Screenshots.All(s => s.Ok))) &&
             !result.CrashLogPresent;
@@ -681,6 +730,307 @@ public static class SmokeTest
         catch (Exception)
         {
             return false;
+        }
+    }
+
+    // ---------------- Phase 7 helpers ----------------
+
+    /// <summary>One scripted Agent API call. Returns (status, body, echoed operation id).</summary>
+    private static async Task<(int Status, string Body, string OpEcho)> AgentCallAsync(
+        HttpClient http, string method, string path, string? sessionToken, string? jsonBody, string operationId)
+    {
+        using var request = new HttpRequestMessage(new HttpMethod(method), "http://127.0.0.1:47821" + path);
+        request.Headers.Add("X-Nova-Operation-Id", operationId);
+        if (sessionToken != null) request.Headers.Add("Authorization", "Bearer " + sessionToken);
+        if (jsonBody != null) request.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
+        using var response = await http.SendAsync(request);
+        string body = await response.Content.ReadAsStringAsync();
+        string echo = response.Headers.TryGetValues("X-Nova-Operation-Id", out var values)
+            ? string.Join("", values) : "";
+        return ((int)response.StatusCode, body, echo);
+    }
+
+    private static string? JsonStringField(string json, string field)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.TryGetProperty(field, out var v) && v.ValueKind == JsonValueKind.String
+                ? v.GetString() : null;
+        }
+        catch (Exception) { return null; }
+    }
+
+    // The pairing token file holds DPAPI (LocalMachine) protected bytes on
+    // Windows — the same protection the service applies (AgentGate.cs).
+    // Test-only unprotect via crypt32 P/Invoke, mirroring the service.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SmokeDataBlob { public uint CbData; public IntPtr PbData; }
+
+    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CryptUnprotectData(ref SmokeDataBlob pDataIn, IntPtr ppszDataDescr,
+        IntPtr pOptionalEntropy, IntPtr pvReserved, IntPtr pPromptStruct, int dwFlags, out SmokeDataBlob pDataOut);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr hMem);
+
+    private static string? TryReadPairingToken(string dataDir)
+    {
+        try
+        {
+            string raw = File.ReadAllText(Path.Combine(dataDir, "agent-token.txt")).Trim();
+            bool hex = raw.Length == 64;
+            if (hex) foreach (char c in raw) if (!Uri.IsHexDigit(c)) { hex = false; break; }
+            if (hex) return raw;
+            byte[] protectedBytes = Convert.FromBase64String(raw);
+            foreach (int flags in new[] { 0x00000004, 0 })
+            {
+                IntPtr inPtr = Marshal.AllocHGlobal(protectedBytes.Length);
+                try
+                {
+                    Marshal.Copy(protectedBytes, 0, inPtr, protectedBytes.Length);
+                    var inBlob = new SmokeDataBlob { CbData = (uint)protectedBytes.Length, PbData = inPtr };
+                    if (!CryptUnprotectData(ref inBlob, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, flags, out var outBlob))
+                        continue;
+                    try
+                    {
+                        var plain = new byte[outBlob.CbData];
+                        Marshal.Copy(outBlob.PbData, plain, 0, plain.Length);
+                        string token = Encoding.UTF8.GetString(plain).Trim();
+                        if (token.Length == 64) return token;
+                    }
+                    finally { LocalFree(outBlob.PbData); }
+                }
+                finally { Marshal.FreeHGlobal(inPtr); }
+            }
+        }
+        catch (Exception) { }
+        return null;
+    }
+
+    /// <summary>
+    /// The Phase 7 end-to-end proof against the REAL installed service:
+    ///   A. Tunnel vocabulary: with the tunnel setting OFF the agent
+    ///      status must say "disabled"; with it ON and no owner tunnel
+    ///      config on the machine it must say "not-configured" — never
+    ///      "connected", never a false green.
+    ///   B. Online definitions: a loopback mock source serves (1) a
+    ///      tampered package — the engine must reject it; (2) the genuine
+    ///      bundled package, whose counter EQUALS the active counter —
+    ///      the engine must reject it as a downgrade/replay
+    ///      (StaleCounter); (3) nothing at all (source down) — the check
+    ///      must report update-server-unavailable and the active
+    ///      definitions version must not move. Manual import is untouched
+    ///      (proven by every earlier phase's staged paths).
+    ///   C. A scripted agent session over the real localhost API: pair
+    ///      (install token), scan start (validated quick mode), scan
+    ///      status, persistence investigation, remediation plan propose,
+    ///      report — then the two refusals: executing the plan WITHOUT
+    ///      owner consent (403) and an out-of-set command (404) plus a
+    ///      direct quarantine delete (403). Finally the audit log, read
+    ///      back over IPC, must contain every scripted operation under
+    ///      its operation id, with identity + permission level on the
+    ///      session operations and the unapproved execution recorded as
+    ///      refused.
+    ///   Everything is restored: update source cleared, tunnel off,
+    ///   Agent Access off, any started scan cancelled.
+    /// </summary>
+    private static async Task RunPhase7(SmokeResult result, NovaCleanIpcClient client)
+    {
+        result.Phase7Performed = true;
+        string dataDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NovaClean");
+        var http = new HttpClient { Timeout = TimeSpan.FromSeconds(35) };
+        HttpListener? mock = null;
+        byte[] mockPayload = Array.Empty<byte>();
+        try
+        {
+            // ---------- A. tunnel vocabulary ----------
+            var states = new List<string>();
+            var st0 = await client.AgentStatusAsync();
+            states.Add("off:" + st0.TunnelState);
+            bool disabledOk = st0.TunnelState == "disabled";
+            string configPath = Path.Combine(dataDir, "tunnel", "config.yml");
+            bool configAbsent = !File.Exists(configPath);
+            await client.SetSettingsAsync(b => b
+                .Set("agentAccessEnabled", true)
+                .Set("agentTunnelEnabled", true));
+            bool notConfigured = false;
+            var vocabDeadline = DateTime.UtcNow.AddSeconds(30);
+            while (DateTime.UtcNow < vocabDeadline && !notConfigured)
+            {
+                var st = await client.AgentStatusAsync();
+                if (!states.Contains("on:" + st.TunnelState)) states.Add("on:" + st.TunnelState);
+                if (st.TunnelState == "not-configured") notConfigured = true;
+                else await Task.Delay(500);
+            }
+            await client.SetSettingsAsync(b => b.Set("agentTunnelEnabled", false));
+            result.P7TunnelStates = string.Join(" | ", states) + " configAbsent=" + configAbsent;
+            result.P7TunnelVocabularyOk = disabledOk && configAbsent && notConfigured;
+
+            // ---------- B. online definitions via a loopback mock ----------
+            string activeDefsPath = Path.Combine(dataDir, "definitions", "defs.db");
+            string activeDefs = File.ReadAllText(activeDefsPath);
+            mock = new HttpListener();
+            mock.Prefixes.Add("http://127.0.0.1:47899/");
+            mock.Start();
+            _ = Task.Run(delegate
+            {
+                while (mock.IsListening)
+                {
+                    try
+                    {
+                        var ctx = mock.GetContext();
+                        byte[] payload = mockPayload;
+                        ctx.Response.StatusCode = 200;
+                        ctx.Response.ContentType = "text/plain";
+                        ctx.Response.ContentLength64 = payload.Length;
+                        ctx.Response.OutputStream.Write(payload, 0, payload.Length);
+                        ctx.Response.OutputStream.Close();
+                    }
+                    catch (Exception) { return; }
+                }
+            });
+            await client.SetSettingsAsync(b => b.Set("definitionsUpdateUrl", "http://127.0.0.1:47899/defs.db"));
+
+            mockPayload = Encoding.UTF8.GetBytes(activeDefs.Replace("EICAR-Test-File", "EICAR-Test-Filf"));
+            var tamperedCheck = await client.UpdatesCheckAsync();
+            result.P7UpdateTamperedRejected = tamperedCheck.State == "rejected";
+
+            mockPayload = Encoding.UTF8.GetBytes(activeDefs);
+            var downgradeCheck = await client.UpdatesCheckAsync();
+            result.P7UpdateDowngradeRejected = downgradeCheck.State == "rejected" &&
+                downgradeCheck.Message.Contains("StaleCounter", StringComparison.Ordinal);
+
+            result.P7UpdateDetail = "tampered: [" + tamperedCheck.State + "] " + tamperedCheck.Message +
+                " || downgrade: [" + downgradeCheck.State + "] " + downgradeCheck.Message;
+
+            try { mock.Stop(); } catch (Exception) { }
+            mock = null;
+            var downCheck = await client.UpdatesCheckAsync();
+            var healthAfter = await client.HealthAsync();
+            result.P7UpdateServerDownOk = downCheck.State == "update-server-unavailable" &&
+                healthAfter.DefinitionsVersion == result.DefinitionsVersion;
+            result.P7UpdateDetail += " || down: [" + downCheck.State + "] " + downCheck.Message;
+            await client.SetSettingsAsync(b => b.Set("definitionsUpdateUrl", ""));
+
+            // ---------- C. scripted agent session ----------
+            // Agent Access is already enabled (step A); wait for the listener.
+            bool listenerUp = false;
+            var listenerDeadline = DateTime.UtcNow.AddSeconds(30);
+            while (DateTime.UtcNow < listenerDeadline && !listenerUp)
+            {
+                var st = await client.AgentStatusAsync();
+                listenerUp = st.ListenerRunning;
+                if (!listenerUp) await Task.Delay(500);
+            }
+            string? pairingToken = TryReadPairingToken(dataDir);
+            if (!listenerUp || pairingToken == null)
+            {
+                result.P7SessionDetail = "listenerUp=" + listenerUp + " pairingTokenRead=" + (pairingToken != null);
+                result.Errors.Add("phase7: agent session could not start (" + result.P7SessionDetail + ")");
+                return;
+            }
+
+            var pair = await AgentCallAsync(http, "POST", "/agent/pair", null,
+                "{\"pairingToken\":\"" + pairingToken + "\"}", "p7-pair-001");
+            string? session = JsonStringField(pair.Body, "sessionToken");
+            bool pairOk = pair.Status == 200 && session != null && pair.OpEcho == "p7-pair-001";
+            if (!pairOk || session == null)
+            {
+                result.P7SessionDetail = "pair status=" + pair.Status + " echo=" + pair.OpEcho + " body=" + pair.Body;
+                result.Errors.Add("phase7: pairing failed (" + result.P7SessionDetail + ")");
+                return;
+            }
+
+            var scan = await AgentCallAsync(http, "POST", "/agent/scan", session,
+                "{\"mode\":\"quick\"}", "p7-scan-001");
+            if (scan.Status == 409)
+            {
+                await Task.Delay(10000);
+                scan = await AgentCallAsync(http, "POST", "/agent/scan", session,
+                    "{\"mode\":\"quick\"}", "p7-scan-001");
+            }
+            bool scanOk = scan.Status == 200 && scan.OpEcho == "p7-scan-001";
+
+            var status = await AgentCallAsync(http, "GET", "/agent/scan/status", session, null, "p7-status-001");
+            bool statusOk = status.Status == 200 && status.OpEcho == "p7-status-001";
+
+            var investigate = await AgentCallAsync(http, "POST", "/agent/investigate", session, "{}", "p7-investigate-001");
+            bool investigateOk = investigate.Status == 200 && investigate.OpEcho == "p7-investigate-001";
+
+            var propose = await AgentCallAsync(http, "POST", "/agent/remediation/propose", session, "{}", "p7-propose-001");
+            string? planId = JsonStringField(propose.Body, "planId");
+            bool proposeOk = propose.Status == 200 && planId != null && propose.OpEcho == "p7-propose-001";
+
+            var execute = await AgentCallAsync(http, "POST", "/agent/remediation/execute", session,
+                "{\"planId\":\"" + (planId ?? "") + "\"}", "p7-execute-unapproved-001");
+            result.P7UnapprovedRefused = execute.Status == 403;
+
+            var outOfSet = await AgentCallAsync(http, "POST", "/agent/execute-command", session,
+                "{\"command\":\"format C:\"}", "p7-outofset-001");
+            var directDelete = await AgentCallAsync(http, "POST", "/agent/quarantine/delete", session,
+                "{\"id\":\"00000000000000000000000000000000\"}", "p7-directdelete-001");
+            result.P7OutOfSetRefused = outOfSet.Status == 404 && directDelete.Status == 403;
+
+            var report = await AgentCallAsync(http, "POST", "/agent/report", session, "{}", "p7-report-001");
+            bool reportOk = report.Status == 200 && report.OpEcho == "p7-report-001" &&
+                JsonStringField(report.Body, "operationId") == "p7-report-001";
+
+            result.P7AgentSessionOk = pairOk && scanOk && statusOk && investigateOk && proposeOk && reportOk;
+            result.P7SessionDetail = "pair=" + pair.Status + " scan=" + scan.Status + " status=" + status.Status +
+                " investigate=" + investigate.Status + " propose=" + propose.Status +
+                " executeUnapproved=" + execute.Status + " outOfSet=" + outOfSet.Status +
+                " directDelete=" + directDelete.Status + " report=" + report.Status;
+
+            // ---------- audit completeness ----------
+            var audit = await client.AgentAuditAsync(200);
+            string[] sessionOps = { "p7-scan-001", "p7-status-001", "p7-investigate-001", "p7-propose-001", "p7-report-001" };
+            bool auditOk = true;
+            foreach (string op in sessionOps.Concat(new[] { "p7-pair-001" }))
+            {
+                var entry = audit.Entries.FirstOrDefault(e => e.OperationId == op);
+                if (entry == null) { auditOk = false; break; }
+                if (op != "p7-pair-001" &&
+                    (!entry.Identity.StartsWith("agent-session:", StringComparison.Ordinal) ||
+                     string.IsNullOrWhiteSpace(entry.PermissionLevel)))
+                    auditOk = false;
+            }
+            var refusedEntry = audit.Entries.FirstOrDefault(e => e.OperationId == "p7-execute-unapproved-001");
+            if (refusedEntry == null || refusedEntry.Outcome != "refused") auditOk = false;
+            var outEntry = audit.Entries.FirstOrDefault(e => e.OperationId == "p7-outofset-001");
+            if (outEntry == null) auditOk = false;
+            result.P7AuditComplete = auditOk;
+        }
+        finally
+        {
+            try { if (mock != null) mock.Stop(); } catch (Exception) { }
+            try
+            {
+                var st = await client.ScanStatusAsync();
+                if (st.State == "running")
+                {
+                    await client.CancelScanAsync();
+                    var deadline = DateTime.UtcNow.AddSeconds(60);
+                    while (DateTime.UtcNow < deadline)
+                    {
+                        st = await client.ScanStatusAsync();
+                        if (st.State != "running") break;
+                        await Task.Delay(500);
+                    }
+                }
+            }
+            catch (Exception) { }
+            try
+            {
+                await client.SetSettingsAsync(b => b
+                    .Set("definitionsUpdateUrl", "")
+                    .Set("agentTunnelEnabled", false)
+                    .Set("agentAccessEnabled", false));
+            }
+            catch (Exception) { }
+            http.Dispose();
         }
     }
 
