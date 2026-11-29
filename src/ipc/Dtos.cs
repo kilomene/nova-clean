@@ -86,6 +86,12 @@ public sealed class HealthResult
     public string EngineState { get; set; } = "";
     public string EngineVersion { get; set; } = "";
     public string DefinitionsVersion { get; set; } = "";
+    /// <summary>Phase 2: state of the signed definitions package as verified by the engine:
+    /// current | expired | recovered-previous | missing | invalid | not-configured | engine-unavailable.
+    /// Empty on pre-Phase-2 services.</summary>
+    public string DefinitionsStatus { get; set; } = "";
+    /// <summary>Phase 2: total verified rules (hash + pattern) in the active definitions package.</summary>
+    public int DefinitionRuleCount { get; set; }
     /// <summary>USER-MODE monitoring state (FileSystemWatcher). This is NOT kernel/minifilter interception.</summary>
     public MonitorState Monitor { get; set; } = new MonitorState();
     public GuardState Guards { get; set; } = new GuardState();
@@ -120,6 +126,9 @@ public sealed class DetectionDto
     public string Severity { get; set; } = "";
     public string Detail { get; set; } = "";
     public DateTimeOffset DetectedAtUtc { get; set; }
+    /// <summary>Phase 2 §5 classification, kept distinct in reporting:
+    /// malware | pua | suspicious. Empty on pre-Phase-2 scan paths.</summary>
+    public string Classification { get; set; } = "";
     /// <summary>SHA-256 (hex) of the detected file, when the scan side computed one. The approval gate always re-computes at propose time and binds the plan to its own computed value.</summary>
     public string? Sha256 { get; set; }
     /// <summary>Detection confidence (0..1) when the scan side reports one; shown to the owner in the consent prompt.</summary>
