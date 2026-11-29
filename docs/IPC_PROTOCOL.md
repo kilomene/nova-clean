@@ -53,9 +53,10 @@ Error codes: `unknown_command`, `invalid_request`, `message_too_large`,
 | Command | Payload | Result | Notes |
 |---|---|---|---|
 | `health` | — | `HealthResult` | Service/engine state, monitor + guard state, quarantine count. |
-| `scan.start` | `{mode: quick\|full\|custom, paths?: string[]}` | `ScanStatusResult` | `paths` required non-empty for custom, forbidden otherwise; max 32; every path must exist. `conflict` if a scan is running. |
-| `scan.cancel` | — | `ScanStatusResult` | Cooperative cancellation. |
-| `scan.status` | — | `ScanStatusResult` | Includes `lastScan`-style fields inline: state, files scanned/total, current path, and `detections[]` from the most recent scan. |
+| `scan.start` | `{mode: quick\|full\|custom, paths?: string[], resume?: bool}` | `ScanStatusResult` | `paths` required non-empty for custom, forbidden otherwise; max 32; every path must exist. `conflict` if a scan is running. Phase 3: `resume: true` continues the interrupted scan recorded in the service checkpoint when one exists for the same mode (its roots/counters are reused; enumeration is repeated and the processed prefix skipped); with no matching checkpoint it is a fresh scan. |
+| `scan.cancel` | — | `ScanStatusResult` | Cooperative cancellation. A cancelled (or failed) scan leaves a resumable checkpoint — see `scan.status`. |
+| `scan.status` | — | `ScanStatusResult` | Includes `lastScan`-style fields inline: state, files scanned/total, current path, and `detections[]` from the most recent scan. Phase 3 adds `coverage` (a `ScanCoverageDto`, below) and `interruptedScanAvailable` / `interruptedScanDetail` / `interruptedScanMode` when a checkpoint from an interrupted scan exists. |
+| `process.inspect` | `{start?: bool}` | `ProcessInspectionResult` | Phase 3: the SEPARATE process inspection — metadata of running processes (executable paths, on-disk SHA-256, module counts, indicators). Read-only tier. `start: true` begins an inspection on a background task when none is running; the call always returns the latest state (`never-run` \| `running` \| `completed` \| `failed`). **This is not a memory scan** — no process memory is read — and its results are never part of Full Scan disk coverage. The result carries the fixed `label` string saying exactly that. |
 | `quarantine.list` | — | `{items: QuarantineItemDto[]}` | Items carry opaque `id`s only. |
 | `quarantine.restore` | `{id}` | `{ok, id}` | Id resolved inside the quarantine store only. Refuses to overwrite an existing file at the original path. |
 | `quarantine.delete` | `{id}` | `{ok, id}` | Permanently deletes the stored file for that id. |
@@ -82,6 +83,26 @@ Error codes: `unknown_command`, `invalid_request`, `message_too_large`,
 | `bootScanEnabled` | bool | Run one quick scan when the service starts (default **false**). |
 | `agentTunnelEnabled` | bool | Phase 9 tunnel: service supervises cloudflared only when true AND Agent Access is on (default **false**). |
 | `agentTunnelHostname` | string | Public tunnel hostname (default `win-agt.novamail.store`). Plain hostname only — scheme/path rejected. DNS is an install-time owner action; the app never creates it. |
+| `fullScanIncludeRemovable` | bool | Phase 3: Full Scan also covers ready removable volumes (default **false**). The choice and its effect are always visible in the coverage report. |
+| `scanLowPriority` | bool | Phase 3: run scans on a below-normal-priority thread (low-priority background mode; default **false**). |
+
+### scan.status coverage report (Phase 3)
+
+`ScanStatusResult.coverage` is a `ScanCoverageDto` with measured counts
+only — volumes discovered/scanned (+ a per-volume breakdown with skip
+reasons), directories discovered/scanned/inaccessible/reparse-skipped,
+files discovered / fully analyzed / partially analyzed / unsupported /
+inaccessible / duplicates skipped / changed during scan, alternate data
+streams discovered/scanned/suspicious, threats detected/quarantined by
+the scan, quarantine items integrity-checked/failed, the exclusions in
+force (named, never silent), bounded honesty notes, a `systemAreas`
+sub-report for Full Scans (services, drivers, scheduled tasks, startup
+entries, boot files, EFI status, findings), and `finalStatus` in the
+Phase 3 vocabulary: `<Mode> scan completed` \| `… with exclusions` \|
+`… with inaccessible files` \| `… incomplete` \| `… cancelled` \|
+`Threats detected` \| `Threats remediated` \| `Verification required`.
+The plain "completed" label is issued only when measured coverage is
+complete. See `docs/FULL_SCAN.md` for the full semantics.
 
 ## Security model
 
@@ -102,7 +123,7 @@ Error codes: `unknown_command`, `invalid_request`, `message_too_large`,
   process id cannot be obtained is rejected outright (that is the signature
   of a non-local/remote pipe client). Commands then split into two tiers:
   **read-only** (`health`, `scan.status`, `quarantine.list`, `events.list`,
-  `settings.get`, `agent.status`) — any authenticated local identity; and
+  `settings.get`, `agent.status`, `process.inspect`) — any authenticated local identity; and
   **privileged** (`settings.set`, `scan.start`, `scan.cancel`,
   `quarantine.restore`, `quarantine.delete`, `updates.check`,
   `agent.consent`, `agent.killswitch`, `agent.rotateToken`, `agent.audit`)
