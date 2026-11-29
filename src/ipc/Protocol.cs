@@ -81,6 +81,8 @@ public static class ErrorCodes
     public const string MessageTooLarge = "message_too_large";
     public const string InvalidField = "invalid_field";
     public const string NotFound = "not_found";
+    /// <summary>Client is authenticated but not authorized for a privileged command (P1-001).</summary>
+    public const string Forbidden = "forbidden";
     public const string Conflict = "conflict";
     public const string EngineUnavailable = "engine_unavailable";
     public const string Internal = "internal_error";
