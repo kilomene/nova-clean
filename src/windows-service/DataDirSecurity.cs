@@ -30,7 +30,7 @@ namespace NovaClean.Service;
 public static class DataDirSecurity
 {
     /// <summary>Subdirectories of the data dir covered by the policy (root itself is always covered).</summary>
-    public static readonly string[] PolicySubdirectories = { "quarantine", "logs", "updates", "tunnel" };
+    public static readonly string[] PolicySubdirectories = { "quarantine", "logs", "updates", "tunnel", "definitions" };
 
     private static readonly SecurityIdentifier SystemSid =
         new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
