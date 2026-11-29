@@ -16,7 +16,7 @@ All notable changes to NOVA Clean are documented here.
   official cloudflared 2026.11.2 binary (Cloudflare, Inc., Apache-2.0)
   is fetched at build time only, pinned by SHA-256
   (`src/installer/cloudflared.pin.txt`), Authenticode-validated in the
-  pipeline, installed into `{app}\cloudflared\` with a hash manifest,
+  pipeline, installed into `{app}\service\cloudflared\` with a hash manifest,
   and re-verified by the service before every launch. The gate proves
   the genuine copy is accepted and a byte-tampered copy is refused
   with a SHA-256 mismatch. Nothing is downloaded at install time or
