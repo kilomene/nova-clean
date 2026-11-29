@@ -539,6 +539,12 @@ jobs:
           New-Item -ItemType Directory -Force $dst | Out-Null
           $src = Join-Path $env:ProgramData "NovaClean\logs"
           if (Test-Path $src) { Copy-Item (Join-Path $src "*") $dst -ErrorAction SilentlyContinue }
+          # Phase 5 diagnosis: the audit trail + event log live at the
+          # data-dir root, not in logs\ — collect them too.
+          foreach ($extra in @("agent-audit.jsonl", "events.jsonl")) {
+            $extraPath = Join-Path $env:ProgramData "NovaClean\$extra"
+            if (Test-Path $extraPath) { Copy-Item $extraPath $dst -ErrorAction SilentlyContinue }
+          }
           Get-ChildItem $dst -ErrorAction SilentlyContinue | ForEach-Object { "collected: $($_.Name) ($($_.Length) bytes)" }
 
       - name: Upload owner-review screenshots (all 9 screens, full window, real installed app)
