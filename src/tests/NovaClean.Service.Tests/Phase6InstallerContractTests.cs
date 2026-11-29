@@ -86,7 +86,11 @@ public sealed class Phase6InstallerContractTests
         Assert.Contains("Name: \"cloudflared\"", iss);
         Assert.Contains("build\\cloudflared\\cloudflared.exe", iss);
         Assert.Contains("build\\cloudflared\\cloudflared.sha256", iss);
-        Assert.Contains("{app}\\cloudflared", iss);
+        // The ONE location the tunnel supervisor accepts is the service's
+        // own folder (it resolves from the service base directory) — the
+        // first v0.7.0 gate attempt installed it at {app}\cloudflared and
+        // the supervisor reported not-configured. Pin the match here.
+        Assert.Contains("{app}\\service\\cloudflared", iss);
     }
 
     [Fact]
