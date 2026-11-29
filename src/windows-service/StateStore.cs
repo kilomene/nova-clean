@@ -38,8 +38,12 @@ public sealed class StateStore
     /// <summary>Why the load degraded (empty when the load was clean).</summary>
     public string LoadError { get; private set; } = "";
 
+    /// <summary>The service data directory (Phase 3: scan checkpoints live here).</summary>
+    public string DataDirectory { get; }
+
     public StateStore(string dataDir)
     {
+        DataDirectory = dataDir;
         Directory.CreateDirectory(dataDir);
         _filePath = Path.Combine(dataDir, "state.json");
         _keyPath = Path.Combine(dataDir, "state-integrity.key");
@@ -152,7 +156,9 @@ public sealed class StateStore
         AgentAccessEnabled = s.AgentAccessEnabled,
         BootScanEnabled = s.BootScanEnabled,
         AgentTunnelEnabled = s.AgentTunnelEnabled,
-        AgentTunnelHostname = s.AgentTunnelHostname
+        AgentTunnelHostname = s.AgentTunnelHostname,
+        FullScanIncludeRemovable = s.FullScanIncludeRemovable,
+        ScanLowPriority = s.ScanLowPriority
     };
 }
 
