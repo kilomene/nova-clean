@@ -240,12 +240,22 @@ pub fn run_scan(
                     let mut result = scan_bytes_with_db(&[], &name, db, today_unix_day);
                     result.sha256 = digest.clone();
                     if let Some(rule) = db.match_hash(&digest) {
-                        result.verdict = Verdict::ConfirmedMalware;
+                        result.verdict = match rule.class {
+                            crate::signatures::DetectionClass::Malware => Verdict::ConfirmedMalware,
+                            crate::signatures::DetectionClass::PotentiallyUnwanted => {
+                                Verdict::PotentiallyUnwanted
+                            }
+                        };
                         result.threat_name = Some(rule.threat_name.clone());
                         result.severity = Some(rule.severity.clone());
+                        result.confidence = 100;
+                        result.family = Some(rule.family.clone());
+                        result.rule_source = Some(rule.source.clone());
                     }
                     result.detection_method = Some("hash-only-oversized".into());
-                    if result.verdict == Verdict::ConfirmedMalware {
+                    if result.verdict == Verdict::ConfirmedMalware
+                        || result.verdict == Verdict::PotentiallyUnwanted
+                    {
                         stats.detections += 1;
                     } else {
                         stats.files_clean += 1;
@@ -278,6 +288,7 @@ pub fn run_scan(
                 stats.bytes_scanned += bytes.len() as u64;
                 let result = scan_bytes_with_db(&bytes, &name, db, today_unix_day);
                 let is_detection = result.verdict == Verdict::ConfirmedMalware
+                    || result.verdict == Verdict::PotentiallyUnwanted
                     || result.verdict == Verdict::HighSuspicion;
                 if is_detection {
                     stats.detections += 1;
