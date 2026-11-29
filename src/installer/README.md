@@ -3,7 +3,7 @@
 `nova-clean.iss` — Inno Setup script: installs the desktop app, the
 service, the Rust engine, the recovery tool, the offline documentation
 set (`{app}\docs\`), and the optional bundled **cloudflared** component
-(`{app}\cloudflared\`, Phase 6). It registers the service with failure
+(`{app}\service\cloudflared\`, Phase 6). It registers the service with failure
 actions, sets the ProgramData ACL policy, records the owner SID,
 installs the signed seed definitions (only if none exists), and
 uninstalls cleanly: every app-owned data file is removed; quarantine
