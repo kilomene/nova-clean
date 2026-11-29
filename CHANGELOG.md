@@ -2,6 +2,78 @@
 
 All notable changes to NOVA Clean are documented here.
 
+## [0.2.0] — Phase 1 — security foundation
+
+Phase 1 corrected the findings of the Phase 1 audit: the security
+controls the docs described are now the controls the code implements,
+and the docs say plainly where a control does not exist.
+
+### Security foundation
+- **IPC authorization tiers:** every pipe session is identified
+  (impersonation snapshot + client process id; remote pipe clients are
+  rejected), and dispatch enforces two tiers — read-only commands for
+  any authenticated local identity; privileged commands for SYSTEM,
+  Administrators, or the install-time owner SID only. Privileged calls
+  (allowed and denied) are audit-logged with the client SID.
+- **Data-dir ACLs:** the installer creates `%ProgramData%\NovaClean`
+  and its subdirectories with an explicit DACL (SYSTEM +
+  Administrators; owner SID recorded at install), and the service
+  re-validates/repairs the DACL at startup, failing securely (no Agent
+  API listener, no tunnel) when it is out of policy. Executables are no
+  longer resolved from the data directory or from PATH.
+- **Hash-bound expiring agent approvals + consent-gated quarantine
+  ops:** each plan action records SHA-256, size, detection name,
+  severity/confidence, impact and recovery at propose time; execution
+  re-hashes every target and refuses (invalidating the plan) on any
+  mismatch; plans expire after 15 minutes. Quarantine restore/delete
+  through the Agent API go through the same propose → consent →
+  one-time-consume gate. The desktop consent area lists every action
+  with its hash, detection, confidence, impact, recovery and the plan
+  expiry.
+- **Session-only agent auth + DPAPI token storage:** the install token
+  authenticates `POST /agent/pair` only; every other Agent API route
+  requires a session token. The stored token is protected at rest with
+  DPAPI (machine scope).
+- **Verified cloudflared:** the tunnel supervisor accepts cloudflared
+  only from the application directory and verifies it before every
+  launch (admin-manifest SHA-256 + Authenticode); output is drained,
+  restarts are bounded, and "connected" is reported only on
+  cloudflared's own connection-registered signal.
+- **Engine bridge timeouts/cancellation:** stdout/stderr are drained
+  asynchronously, timeouts actually fire and kill the child, and scan
+  cancellation kills the in-flight engine call.
+- **Honest scan accounting + partial archive verdicts:** scans report
+  errored / inaccessible / excluded / partially scanned counts and end
+  `completed-with-errors` when coverage was not full; archives that
+  cannot be fully inspected return a distinct partial verdict, never
+  clean.
+- **Journaled quarantine:** the shipped C# store streams files,
+  fsyncs, journals BEGIN/COMMIT, re-verifies hashes, stores content
+  neutralised, verifies the hash before restore, and reconciles
+  interrupted operations on load.
+- **Real-profile monitoring:** the monitor and Quick Scan enumerate
+  real user profiles (registry ProfileList) instead of resolving the
+  LocalSystem profile; an empty watched set surfaces as degraded.
+- **.NET §10 test suite:** a new test project
+  (`src/tests/NovaClean.Service.Tests`) covers the service components
+  behind the Phase 1 spec §10 proofs.
+- **CI pinning/blocking audit:** workflow actions are pinned, the
+  cargo-audit gate can actually fail, and superseded runs are
+  cancelled.
+- **Repo cleanup:** working/scratch folders (`.resume/` and friends)
+  and generated fixture bulk were removed from the product tree and
+  added to `.gitignore`; the five README-only placeholder directories
+  under `src/` were removed, and `docs/ARCHITECTURE.md` records the
+  per-module (P1-018) decisions for the engine-crate capabilities that
+  remain CLI/test-only.
+
+### Honest limit
+- **Detection coverage remains EICAR-pattern + heuristics until
+  Phase 2.** No signature database file ships and the service scan
+  path does not load one; "suspicious" (heuristic) is not "confirmed
+  malware". Update download/apply likewise does not ship: the service
+  only verifies a manually placed update manifest locally.
+
 ## [0.1.2] — 2026-11-28 — the build that actually works, designed properly
 
 Three faults found by the owner on his own PC (Dell, 1366×768) after
