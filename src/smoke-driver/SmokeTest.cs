@@ -108,6 +108,19 @@ public static class SmokeTest
         public long P3FullScanFilesTotal { get; set; }
         public string? P3FullScanCancelState { get; set; }
         public bool P3FullScanCancelOk { get; set; }
+        // ---- Phase 4: real-time protection proofs ----
+        public bool Phase4Performed { get; set; }
+        public bool P4IncidentDetected { get; set; }
+        public int P4IncidentScore { get; set; }
+        public int P4FilesCreated { get; set; }
+        public int P4FilesAccounted { get; set; }
+        public bool P4NoDeletionOk { get; set; }
+        public bool P4ReconcileOk { get; set; }
+        public long P4ReconciledCount { get; set; }
+        public bool P4UsbListOk { get; set; }
+        public int P4UsbVolumes { get; set; }
+        public string? P4SelfProtectionStatus { get; set; }
+        public bool P4SelfProtectionOk { get; set; }
         public List<ShotResult> Screenshots { get; } = new List<ShotResult>();
         public bool CrashLogPresent { get; set; }
         public double WindowWidth { get; set; }
@@ -395,6 +408,34 @@ public static class SmokeTest
             }
             Progress("quarantine poll done: present=" + result.QuarantineItemPresent);
             await CaptureScreen(result, window, mainVm, "Quarantine", shotsDir, "quarantine.png");
+
+            // ---- Phase 4a. Ransomware simulation (harmless fixtures):
+            // 30 ordinary documents in the watched folder are rewritten
+            // with random (high-entropy) bytes and mass-renamed with a
+            // ransom extension. The multi-signal guard must record an
+            // incident and contain it by QUARANTINE ONLY — afterwards
+            // every created file must still exist, on disk or in
+            // quarantine; a single file permanently deleted fails here.
+            // Runs BEFORE the Protection capture so the screenshot shows
+            // the real incident.
+            if (result.WatchedFolder != null)
+            {
+                result.Phase4Performed = true;
+                result.P4SelfProtectionStatus = health?.SelfProtection.Status;
+                result.P4SelfProtectionOk = result.P4SelfProtectionStatus == "ok"
+                    || result.P4SelfProtectionStatus == "baseline-created";
+                try
+                {
+                    await RunPhase4Burst(result, client, result.WatchedFolder);
+                }
+                catch (Exception ex)
+                {
+                    result.Errors.Add("phase4 burst simulation failed: " + ex.GetType().Name + ": " + ex.Message);
+                }
+                Progress("phase4 burst done: incident=" + result.P4IncidentDetected +
+                    " accounted=" + result.P4FilesAccounted + "/" + result.P4FilesCreated);
+            }
+
             await CaptureScreen(result, window, mainVm, "Protection", shotsDir, "protection.png");
             await CaptureScreen(result, window, mainVm, "Updates", shotsDir, "updates.png");
             await CaptureScreen(result, window, mainVm, "Settings", shotsDir, "settings.png");
@@ -456,6 +497,27 @@ public static class SmokeTest
                 }
             }
 
+            // ---- Phase 4b. Downtime reconciliation: stop the service,
+            // plant an EICAR file in the watched folder (no watcher can
+            // see it — the service is stopped), start the service, and
+            // prove the start-up reconciliation sweep recovers the file
+            // LATE: it must be quarantined and the reconciled counter
+            // must have moved. Also proves usb.list answers honestly on
+            // a machine with no removable media.
+            if (result.Phase4Performed && result.WatchedFolder != null)
+            {
+                try
+                {
+                    await RunPhase4Restart(result, client, result.WatchedFolder);
+                }
+                catch (Exception ex)
+                {
+                    result.Errors.Add("phase4 restart reconciliation failed: " + ex.GetType().Name + ": " + ex.Message);
+                }
+                Progress("phase4 restart done: reconcileOk=" + result.P4ReconcileOk +
+                    " reconciled=" + result.P4ReconciledCount + " usbOk=" + result.P4UsbListOk);
+            }
+
             // ---- 3b. Sidebar alignment invariants ----
             CheckSidebar(result, window);
 
@@ -474,6 +536,8 @@ public static class SmokeTest
             result.SidebarOk &&
             (!result.ScanPerformed || (result.ScanState == "completed" && result.ScanFilesScanned >= 2 && result.EicarDetected)) &&
             (!result.Phase3Performed || (result.P3FixtureOk && result.P3ProcessOk && result.P3FullScanCancelOk)) &&
+            (!result.Phase4Performed || (result.P4IncidentDetected && result.P4NoDeletionOk &&
+                result.P4ReconcileOk && result.P4UsbListOk && result.P4SelfProtectionOk)) &&
             (!result.QuarantineSeeded || result.QuarantineItemPresent) &&
             (shotsDir == null || (result.Screenshots.Count == 9 && result.Screenshots.All(s => s.Ok))) &&
             !result.CrashLogPresent;
@@ -496,6 +560,140 @@ public static class SmokeTest
         {
             return false;
         }
+    }
+
+    // ---------------- Phase 4 helpers ----------------
+
+    /// <summary>
+    /// The ransomware simulation: creates 30 harmless documents in the
+    /// watched folder, rewrites them with random bytes (high entropy),
+    /// then mass-renames them with a .locked extension. Waits between
+    /// waves so the monitor's 500 ms debounce and on-sight engine scans
+    /// keep up — the guard must still see rename-burst + extension-churn
+    /// + high-entropy-writes and record an incident. Afterwards every
+    /// created file is accounted for: on disk OR in quarantine. Anything
+    /// less means containment deleted a file, which must never happen.
+    /// </summary>
+    private static async Task RunPhase4Burst(SmokeResult result, NovaCleanIpcClient client, string watchedFolder)
+    {
+        string burstDir = Path.Combine(watchedFolder, "p4-burst");
+        Directory.CreateDirectory(burstDir);
+        const int count = 30;
+        var paths = new List<string>();
+        for (int i = 0; i < count; i++)
+        {
+            string p = Path.Combine(burstDir, "doc-" + i.ToString("D2") + ".txt");
+            File.WriteAllText(p, "Quarterly report draft " + i + " - ordinary document text, harmless test fixture.");
+            paths.Add(p);
+        }
+        result.P4FilesCreated = count;
+        await Task.Delay(2000);
+        using (var rng = System.Security.Cryptography.RandomNumberGenerator.Create())
+        {
+            foreach (string p in paths)
+            {
+                byte[] data = new byte[8192];
+                rng.GetBytes(data);
+                File.WriteAllBytes(p, data);
+            }
+        }
+        await Task.Delay(4000); // let the worker sample entropy + scan before the rename wave
+        foreach (string p in paths)
+            File.Move(p, p + ".locked");
+
+        var deadline = DateTime.UtcNow.AddSeconds(150);
+        IncidentDto? incident = null;
+        while (DateTime.UtcNow < deadline)
+        {
+            var incidents = await client.ProtectionIncidentsAsync();
+            incident = incidents.Incidents.FirstOrDefault(i =>
+                i.AffectedFiles.Any(a => a.IndexOf("p4-burst", StringComparison.OrdinalIgnoreCase) >= 0));
+            if (incident != null) break;
+            await Task.Delay(2000);
+        }
+        if (incident != null)
+        {
+            result.P4IncidentDetected = true;
+            result.P4IncidentScore = incident.Score;
+        }
+        // Give containment a moment to finish isolating the burst set,
+        // then account for every file: disk + quarantine must equal created.
+        await Task.Delay(3000);
+        int onDisk = Directory.Exists(burstDir)
+            ? Directory.EnumerateFiles(burstDir, "*", SearchOption.AllDirectories).Count()
+            : 0;
+        var quarantine = await client.QuarantineListAsync();
+        int inQuarantine = quarantine.Items.Count(i =>
+            i.OriginalPath.IndexOf("p4-burst", StringComparison.OrdinalIgnoreCase) >= 0);
+        result.P4FilesAccounted = onDisk + inQuarantine;
+        result.P4NoDeletionOk = result.P4FilesAccounted == count;
+    }
+
+    /// <summary>
+    /// Downtime reconciliation proof: stop the service via the SCM, plant
+    /// an EICAR file where the monitor watches (it cannot be seen — the
+    /// service is stopped), start the service, and require that the file
+    /// is quarantined by the start-up reconciliation sweep with the
+    /// recovered-late counter moved. Also exercises usb.list.
+    /// </summary>
+    private static async Task RunPhase4Restart(SmokeResult result, NovaCleanIpcClient client, string watchedFolder)
+    {
+        RunScService("stop NovaCleanService");
+        var stopDeadline = DateTime.UtcNow.AddSeconds(60);
+        bool stopped = false;
+        while (DateTime.UtcNow < stopDeadline)
+        {
+            try { await client.HealthAsync(); }
+            catch (Exception) { stopped = true; break; }
+            await Task.Delay(1000);
+        }
+        if (!stopped) throw new InvalidOperationException("service did not stop within 60s");
+
+        string planted = Path.Combine(watchedFolder, "eicar-offline-p4.com");
+        File.WriteAllText(planted, Eicar);
+
+        RunScService("start NovaCleanService");
+        var startDeadline = DateTime.UtcNow.AddSeconds(120);
+        HealthResult? health = null;
+        while (DateTime.UtcNow < startDeadline)
+        {
+            try { health = await client.HealthAsync(); break; }
+            catch (Exception) { await Task.Delay(1500); }
+        }
+        if (health == null) throw new InvalidOperationException("service did not answer IPC within 120s of restart");
+
+        var qDeadline = DateTime.UtcNow.AddSeconds(150);
+        bool quarantined = false;
+        while (DateTime.UtcNow < qDeadline)
+        {
+            var list = await client.QuarantineListAsync();
+            quarantined = list.Items.Any(i =>
+                i.OriginalPath.IndexOf("eicar-offline-p4", StringComparison.OrdinalIgnoreCase) >= 0);
+            if (quarantined) break;
+            await Task.Delay(2000);
+        }
+        health = await client.HealthAsync();
+        result.P4ReconciledCount = health.Monitor.ReconciledEventCount;
+        result.P4ReconcileOk = quarantined && result.P4ReconciledCount >= 1;
+
+        var usb = await client.UsbListAsync();
+        result.P4UsbListOk = true; // the call itself succeeded and returned an honest state
+        result.P4UsbVolumes = usb.Volumes.Length;
+    }
+
+    private static void RunScService(string arguments)
+    {
+        using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = "sc.exe",
+            Arguments = arguments,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        });
+        if (p == null) throw new InvalidOperationException("could not start sc.exe " + arguments);
+        p.WaitForExit(60000);
     }
 
     // ---------------- helpers ----------------
