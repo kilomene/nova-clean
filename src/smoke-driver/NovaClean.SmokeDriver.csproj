@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>NovaClean.SmokeDriver</RootNamespace>
+    <AssemblyName>NovaClean.SmokeDriver</AssemblyName>
+    <Version>0.2.0</Version>
+    <StartupObject>NovaClean.SmokeDriver.Program</StartupObject>
+    <ApplicationManifest>..\desktop-ui\app.manifest</ApplicationManifest>
+    <!-- Test-only CI smoke driver (P1-028): NOT part of the installer payload.
+         It project-references the desktop app so the shipped NovaClean.exe
+         contains no smoke-test machinery; the release workflow stages this
+         driver alongside the installed app for the gate only. -->
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\desktop-ui\NovaClean.Desktop.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The desktop views reference their icons as pack://application:,,,/Assets/...
+         (the application/exe assembly). When this driver is the exe, those
+         URIs resolve against THIS assembly, so the same icon resources are
+         linked in here under the same logical paths. -->
+    <Resource Include="..\desktop-ui\Assets\nova-clean.ico" Link="Assets\nova-clean.ico"/>
+    <Resource Include="..\desktop-ui\Assets\nova-clean-icon-badge-square.png" Link="Assets\nova-clean-icon-badge-square.png"/>
+    <Resource Include="..\desktop-ui\Assets\nova-clean-icon-badge.png" Link="Assets\nova-clean-icon-badge.png"/>
+    <Resource Include="..\desktop-ui\Assets\icons\icon-dashboard.png" Link="Assets\icons\icon-dashboard.png"/>
+    <Resource Include="..\desktop-ui\Assets\icons\icon-scan.png" Link="Assets\icons\icon-scan.png"/>
+    <Resource Include="..\desktop-ui\Assets\icons\icon-play.png" Link="Assets\icons\icon-play.png"/>
+    <Resource Include="..\desktop-ui\Assets\icons\icon-threat.png" Link="Assets\icons\icon-threat.png"/>
+    <Resource Include="..\desktop-ui\Assets\icons\icon-quarantine.png" Link="Assets\icons\icon-quarantine.png"/>
+    <Resource Include="..\desktop-ui\Assets\icons\icon-shield.png" Link="Assets\icons\icon-shield.png"/>
+    <Resource Include="..\desktop-ui\Assets\icons\icon-update.png" Link="Assets\icons\icon-update.png"/>
+    <Resource Include="..\desktop-ui\Assets\icons\icon-agent.png" Link="Assets\icons\icon-agent.png"/>
+    <Resource Include="..\desktop-ui\Assets\icons\icon-settings.png" Link="Assets\icons\icon-settings.png"/>
+  </ItemGroup>
+</Project>
