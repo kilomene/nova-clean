@@ -116,6 +116,21 @@ public sealed class ServiceCore
                 "The owner must explicitly re-configure from the local UI.");
             TraceStartup("STATE DEGRADED: " + State.LoadError);
         }
+        if (!Tokens.Healthy)
+        {
+            // v0.9.1: the agent token store failed to initialize (the
+            // token file could not be read, created or migrated). This
+            // degrades the AGENT SURFACE ONLY — pairing unavailable, the
+            // listener held down by ReconcileAgentListener — while
+            // scanning, monitoring, quarantine and local IPC run
+            // normally. Before this containment existed, the same
+            // failure threw out of this constructor and took the entire
+            // service down (owner-PC evidence, v0.9.0).
+            Log.Append("service", "SECURITY: agent token store failed to initialize (" + Tokens.LastError +
+                "). Pairing is unavailable and the Agent API listener will NOT start. " +
+                "Scanning, monitoring, quarantine and local IPC continue.");
+            TraceStartup("AGENT TOKEN STORE FAILED: " + Tokens.LastError);
+        }
     }
 
     /// <summary>
@@ -471,7 +486,9 @@ public sealed class ServiceCore
     {
         var settings = State.GetSettings();
         // P1-002 fail-secure: no tunnel while the data-dir DACL is out of policy.
-        Tunnel.Reconcile(settings.AgentAccessEnabled && DataDirSecure, settings.AgentTunnelEnabled,
+        // v0.9.1: and none while the token store is degraded — the tunnel
+        // exists to serve the Agent API, whose pairing is unavailable then.
+        Tunnel.Reconcile(settings.AgentAccessEnabled && DataDirSecure && Tokens.Healthy, settings.AgentTunnelEnabled,
             State.KillSwitchEngaged, settings.AgentTunnelHostname);
     }
 
@@ -483,7 +500,10 @@ public sealed class ServiceCore
     {
         var settings = State.GetSettings();
         // P1-002 fail-secure: no listener while the data-dir DACL is out of policy.
-        bool shouldRun = settings.AgentAccessEnabled && !State.KillSwitchEngaged && DataDirSecure;
+        // v0.9.1: no listener while the token store is degraded — pairing
+        // could never succeed, and a listener that can only refuse is not
+        // started (same fail-secure shape as the DACL gate).
+        bool shouldRun = settings.AgentAccessEnabled && !State.KillSwitchEngaged && DataDirSecure && Tokens.Healthy;
         if (shouldRun && !AgentApi.IsRunning)
         {
             try { AgentApi.Start(); }
@@ -509,7 +529,7 @@ public sealed class ServiceCore
             // P1-019 (state integrity failure); the reasons are in the event
             // log and in DataDirSecurityError / State.LoadError.
             ServiceState = (monitorIntended && !Monitor.Running) || !DataDirSecure || State.LoadDegraded
-                || Monitor.State == "degraded" || !Gate.AuditLogHealthy
+                || Monitor.State == "degraded" || !Gate.AuditLogHealthy || !Tokens.Healthy
                 || SelfProtection.Status == "tamper-detected"
                 ? "degraded" : "running",
             // The service reports its OWN assembly version — a hardcoded
@@ -597,6 +617,11 @@ public sealed class ServiceCore
             }).ToArray() ?? Array.Empty<PlanActionDto>(),
             AuditLogHealthy = Gate.AuditLogHealthy,
             AuditLogError = Gate.AuditLogError,
+            // v0.9.1: the token-store degradation, reported next to the
+            // audit log's (P1-029 pattern) so the Agent Access screen and
+            // any IPC consumer can name why pairing is unavailable.
+            TokenStoreHealthy = Tokens.Healthy,
+            TokenStoreError = Tokens.LastError,
             // Phase 7 section 5 vocabulary: disabled (owner has the
             // tunnel off) | not-configured | process-running
             // (disconnected: process up, no registered connection) |
