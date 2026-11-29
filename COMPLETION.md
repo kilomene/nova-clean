@@ -23,6 +23,22 @@ engine session. The seed package's scope is stated plainly in
 docs/DEFINITIONS.md: EICAR + synthetic self-authored test families —
 not real-world malware coverage.
 
+**Phase 3 (v0.4.0) note:** Full Scan is now a complete full-system
+scanner as specified in `docs/FULL_SCAN.md`: every supported local
+volume traversed from its root by a safe walker (reparse points never
+descended and always recorded, canonical dedupe, long paths, Unicode,
+per-reason skip accounting), a measured coverage report with the
+spec's final-status vocabulary, NTFS alternate-data-stream scanning,
+read-only investigation of services/drivers/scheduled tasks/startup/
+boot/security configuration, a separate and clearly labelled process
+inspection (metadata only — **not** a memory scan), resumable scans
+via checkpoint, and named-only exclusions (the quarantine store is
+excluded from recursive scanning and independently integrity-checked
+instead). Raw disk / boot-sector inspection is explicitly **not**
+included, and firmware, process memory, encrypted/unmountable volumes
+and unmounted EFI contents remain outside coverage — all stated in
+docs/FULL_SCAN.md rather than implied.
+
 ## v0.1.2 correction — v0.1.1 opened but did not work (owner-found, real PC)
 
 The owner installed `NovaClean-Setup-0.1.1.exe` on his own Dell laptop
