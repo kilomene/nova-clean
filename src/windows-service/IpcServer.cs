@@ -1,31 +1,97 @@
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
 using NovaClean.Ipc;
 
 namespace NovaClean.Service;
 
 /// <summary>
+/// Per-command IPC authorization (P1-001). Pure functions — no I/O, no
+/// service state — so they can be unit-tested directly.
+///
+/// Two tiers over the fixed command set in <see cref="Protocol"/>:
+///  - READ-ONLY: any authenticated LOCAL client identity (a known client SID).
+///  - PRIVILEGED: the client is LocalSystem, OR is in BuiltinAdministrators,
+///    OR its SID equals the owner SID recorded at install time (owner.sid).
+/// An unknown client identity (null SID) is authorized for NOTHING.
+/// </summary>
+public static class PipeAuthorization
+{
+    /// <summary>Commands any authenticated local client may call.</summary>
+    public static readonly string[] ReadOnlyCommands =
+    {
+        Protocol.CmdHealth, Protocol.CmdScanStatus, Protocol.CmdQuarantineList,
+        Protocol.CmdEventsList, Protocol.CmdSettingsGet, Protocol.CmdAgentStatus
+    };
+
+    /// <summary>Commands restricted to SYSTEM / Administrators / the recorded owner SID.</summary>
+    public static readonly string[] PrivilegedCommands =
+    {
+        Protocol.CmdSettingsSet, Protocol.CmdScanStart, Protocol.CmdScanCancel,
+        Protocol.CmdQuarantineRestore, Protocol.CmdQuarantineDelete, Protocol.CmdUpdatesCheck,
+        Protocol.CmdAgentConsent, Protocol.CmdAgentKillSwitch, Protocol.CmdAgentRotateToken,
+        Protocol.CmdAgentAudit
+    };
+
+    /// <summary>True when <paramref name="command"/> is in the privileged tier.</summary>
+    public static bool IsPrivilegedCommand(string command)
+    {
+        return PrivilegedCommands.Contains(command);
+    }
+
+    /// <summary>
+    /// The authorization decision for one command from one identified client.
+    /// Privileged: <paramref name="clientIsSystem"/> OR
+    /// <paramref name="clientIsAdmin"/> OR client SID == owner SID.
+    /// Read-only: any known (non-null) client SID. Unknown identity: nothing.
+    /// </summary>
+    public static bool IsAuthorized(string command, string? clientSid, bool clientIsAdmin, bool clientIsSystem, string? ownerSid)
+    {
+        if (IsPrivilegedCommand(command))
+        {
+            if (clientIsSystem || clientIsAdmin) return true;
+            return ownerSid != null && clientSid != null
+                && string.Equals(clientSid, ownerSid, StringComparison.OrdinalIgnoreCase);
+        }
+        // Fail closed: a command in NEITHER tier list is authorized for no
+        // one — an earlier fall-through granted it to any identified user
+        // (caught by PipeAuthorizationTests.UnknownCommand_IsDenied).
+        if (!ReadOnlyCommands.Contains(command)) return false;
+        return clientSid != null;
+    }
+}
+
+/// <summary>
 /// Named-pipe IPC server (pipe: NovaClean.Service.v1).
 ///
-/// SECURITY MODEL — the pipe ACL is the authorization boundary (see
-/// docs/IPC_PROTOCOL.md): the PipeSecurity grants FullControl to LocalSystem
-/// and BuiltinAdministrators, and ReadWrite to Authenticated Users — the
-/// desktop UI runs as the logged-on user, NOT as the service account, so the
-/// interactive user must be granted pipe access or the UI can never connect
-/// (v0.1.1 owner-found fault: the ACL granted only the service's own account,
-/// and the owner's UI got "Access to the path is denied" on every screen).
-/// Anonymous / unauthenticated principals get nothing: an authenticated local
-/// session is required to even open the pipe, and the fixed command set plus
-/// total field validation remains the boundary for what any connected client
-/// can actually do.
+/// SECURITY MODEL — two layers (see docs/IPC_PROTOCOL.md):
+///  1. Pipe ACL (connect gate): FullControl to LocalSystem and
+///     BuiltinAdministrators, ReadWrite to Authenticated Users — the desktop
+///     UI runs as the logged-on user, NOT as the service account, so the
+///     interactive user must be granted pipe access or the UI can never
+///     connect (v0.1.1 owner-found fault: the ACL granted only the service's
+///     own account and the owner's UI got "Access to the path is denied").
+///  2. Per-command authorization in Dispatch (P1-001): the ACL alone does
+///     NOT authorize commands. Every session's client is identified at
+///     session start (pipe impersonation snapshot + client process id), and
+///     <see cref="PipeAuthorization"/> decides per command: read-only
+///     commands for any authenticated local identity, privileged commands
+///     only for SYSTEM, Administrators, or the install-time owner SID.
+///     Denials return error code "forbidden". Every privileged call —
+///     allowed AND denied — is audit-logged with the client SID.
 ///
-/// SESSION POLICY: one client session at a time. The accept loop is strictly
-/// sequential — a second concurrent connection waits in the pipe backlog until
-/// the first session closes. Privileged operations are therefore never
-/// interleaved between two UI sessions.
+/// REMOTE CLIENTS (P1-021): a session whose client process id cannot be
+/// obtained (GetNamedPipeClientProcessId fails / returns 0) is rejected
+/// outright — that is the signature of a non-local (SMB) pipe client.
+///
+/// SESSION POLICY (P1-023): up to 4 concurrent pipe instances; a session
+/// that produces no complete framed message for 60 s is dropped; Dispatch
+/// execution is serialized through one semaphore so concurrent sessions
+/// cannot interleave privileged operations.
 ///
 /// VALIDATION: every field of every command is validated; an unknown command,
 /// an unknown settings key, or a wrongly-typed value rejects the whole request.
@@ -34,7 +100,11 @@ namespace NovaClean.Service;
 /// </summary>
 public sealed class IpcServer
 {
+    private const int MaxPipeInstances = 4;
+    private static readonly TimeSpan SessionIdleTimeout = TimeSpan.FromSeconds(60);
+
     private readonly ServiceCore _core;
+    private readonly SemaphoreSlim _dispatchLock = new SemaphoreSlim(1, 1);
     private CancellationTokenSource? _cts;
 
     public IpcServer(ServiceCore core) { _core = core; }
@@ -48,6 +118,18 @@ public sealed class IpcServer
 
     public void Stop() { try { _cts?.Cancel(); } catch (Exception) { } }
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetNamedPipeClientProcessId(SafePipeHandle Pipe, out uint ClientProcessId);
+
+    /// <summary>Identity snapshot of one pipe client, taken at session start.</summary>
+    private sealed class ClientIdentity
+    {
+        public string? Sid;
+        public bool IsAdmin;
+        public bool IsSystem;
+        public uint ProcessId;
+    }
+
     private static PipeSecurity BuildPipeSecurity()
     {
         var security = new PipeSecurity();
@@ -56,17 +138,9 @@ public sealed class IpcServer
             PipeAccessRights.FullControl, AccessControlType.Allow));
         security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
             PipeAccessRights.FullControl, AccessControlType.Allow));
-        // v0.1.2 ROOT FIX (owner-found on his own PC, v0.1.1): the previous ACL
-        // granted access only to "the current user" — which, inside the
-        // service, is the SERVICE account (LocalSystem), not the human at the
-        // keyboard. The desktop UI runs as the logged-on user and was denied
-        // ("Access to the path is denied"), so every screen sat in the honest
-        // offline state and nothing worked. The logged-on user's session is an
-        // Authenticated User: grant Authenticated Users read/write so the
-        // owner's UI can connect. Deliberately NOT Everyone and NOT anonymous —
-        // an authenticated local session is required to open the pipe at all,
-        // and once connected, the fixed command set + total validation in
-        // Dispatch() is the boundary on what any client can do.
+        // Authenticated Users may CONNECT (the desktop UI runs as the
+        // logged-on user). Connecting is not authorizing: per-command
+        // authorization lives in Dispatch via PipeAuthorization (P1-001).
         security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
             PipeAccessRights.ReadWrite, AccessControlType.Allow));
         return security;
@@ -82,11 +156,15 @@ public sealed class IpcServer
             {
                 // NamedPipeServerStreamAcl.Create is the .NET (Core) way to pass a
                 // PipeSecurity; the PipeSecurity constructor overload exists only
-                // on .NET Framework.
-                server = NamedPipeServerStreamAcl.Create(Protocol.PipeName, PipeDirection.InOut, 1,
+                // on .NET Framework. Up to MaxPipeInstances concurrent sessions
+                // (P1-023); extra connections wait in the pipe backlog.
+                server = NamedPipeServerStreamAcl.Create(Protocol.PipeName, PipeDirection.InOut, MaxPipeInstances,
                     PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, security);
                 await server.WaitForConnectionAsync(ct).ConfigureAwait(false);
-                await ServeSession(server, ct).ConfigureAwait(false);
+                // Serve concurrently; Dispatch itself is serialized inside ServeSession.
+                var session = server;
+                _ = Task.Run(delegate { return ServeSession(session, ct); });
+                server = null; // ownership moved to the session task
             }
             catch (OperationCanceledException) { server?.Dispose(); return; }
             catch (Exception ex)
@@ -97,22 +175,73 @@ public sealed class IpcServer
         }
     }
 
+    /// <summary>
+    /// Identifies the connected client. Returns null when the client must be
+    /// rejected outright: GetNamedPipeClientProcessId failing or returning 0
+    /// means the client is not a local process (P1-021, remote pipe client).
+    /// When impersonation is unavailable the identity is returned with a null
+    /// SID, which PipeAuthorization treats as unauthenticated (nothing allowed).
+    /// </summary>
+    private ClientIdentity? IdentifyClient(NamedPipeServerStream pipe)
+    {
+        if (!GetNamedPipeClientProcessId(pipe.SafePipeHandle, out uint pid) || pid == 0)
+            return null;
+        var identity = new ClientIdentity { ProcessId = pid };
+        try
+        {
+            pipe.RunAsClient(delegate
+            {
+                using var who = WindowsIdentity.GetCurrent();
+                identity.Sid = who.User?.Value;
+                identity.IsSystem = who.IsSystem;
+                var principal = new WindowsPrincipal(who);
+                identity.IsAdmin = principal.IsInRole(WindowsBuiltInRole.Administrator);
+            });
+        }
+        catch (Exception)
+        {
+            // Identity unavailable: leave Sid null (unauthenticated).
+        }
+        return identity;
+    }
+
     private async Task ServeSession(NamedPipeServerStream pipe, CancellationToken ct)
     {
         using (pipe)
         {
+            ClientIdentity? identity = IdentifyClient(pipe);
+            if (identity == null)
+            {
+                _core.Log.Append("service", "IPC session rejected: could not obtain a local client process id (possible remote pipe client).");
+                return;
+            }
+            if (identity.Sid == null)
+                _core.Log.Append("service", "IPC session started with an unverifiable client identity; all commands will be denied.");
             while (pipe.IsConnected && !ct.IsCancellationRequested)
             {
                 byte[]? payload;
-                try { payload = await Framing.ReadMessageAsync(pipe, ct).ConfigureAwait(false); }
+                // Per-session idle timeout (P1-023): 60 s without a complete
+                // framed message drops the session.
+                using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                idle.CancelAfter(SessionIdleTimeout);
+                try { payload = await Framing.ReadMessageAsync(pipe, idle.Token).ConfigureAwait(false); }
                 catch (InvalidDataException)
                 {
                     // Oversized or malformed frame: protocol violation — drop the session.
                     _core.Log.Append("service", "IPC client sent an oversized/malformed frame; session dropped.");
                     return;
                 }
+                catch (OperationCanceledException)
+                {
+                    if (!ct.IsCancellationRequested)
+                        _core.Log.Append("service", "IPC session idle for 60s with no complete message; session dropped (debug).");
+                    return;
+                }
                 if (payload == null) return;
-                IpcResponse response = Dispatch(payload);
+                IpcResponse response;
+                await _dispatchLock.WaitAsync(ct).ConfigureAwait(false);
+                try { response = Dispatch(payload, identity); }
+                finally { _dispatchLock.Release(); }
                 byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(response, JsonOptions.Default);
                 await Framing.WriteMessageAsync(pipe, bytes, ct).ConfigureAwait(false);
             }
@@ -121,7 +250,7 @@ public sealed class IpcServer
 
     // ---------------- Dispatch + validation ----------------
 
-    private IpcResponse Dispatch(byte[] payload)
+    private IpcResponse Dispatch(byte[] payload, ClientIdentity identity)
     {
         IpcRequest? request;
         try
@@ -135,6 +264,27 @@ public sealed class IpcServer
         if (request == null || string.IsNullOrWhiteSpace(request.Command))
             return IpcResponse.Error(request?.Id ?? "", ErrorCodes.InvalidRequest, "Request has no command.");
         string id = request.Id ?? "";
+        // P1-001 authorization gate: known commands only (unknown commands
+        // fall through to the switch's unknown_command error). Privileged
+        // calls are audit-logged allowed AND denied, with the client SID.
+        if (Protocol.AllCommands.Contains(request.Command))
+        {
+            bool privileged = PipeAuthorization.IsPrivilegedCommand(request.Command);
+            bool authorized = PipeAuthorization.IsAuthorized(request.Command,
+                identity.Sid, identity.IsAdmin, identity.IsSystem, _core.OwnerSid);
+            if (privileged)
+            {
+                _core.Log.Append("service", "IPC privileged command '" + request.Command + "' " +
+                    (authorized ? "allowed" : "DENIED") + " for client SID " +
+                    (identity.Sid ?? "(unknown)") + " (pid " + identity.ProcessId + ").");
+            }
+            if (!authorized)
+            {
+                return IpcResponse.Error(id, ErrorCodes.Forbidden, privileged
+                    ? "This command requires the PC owner or an administrator."
+                    : "Client identity could not be verified.");
+            }
+        }
         try
         {
             switch (request.Command)
