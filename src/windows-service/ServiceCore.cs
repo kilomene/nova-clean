@@ -26,6 +26,8 @@ public sealed class ServiceCore
     public AgentAuditLog AgentAudit { get; }
     public AgentApiServer AgentApi { get; }
     public TunnelSupervisor Tunnel { get; }
+    /// <summary>Phase 3: the separate, labelled process inspection (metadata only — never a memory scan).</summary>
+    public ProcessInspector Processes { get; }
 
     /// <summary>P1-002: false when the data-dir DACL could not be brought into policy at startup (fail-secure: no Agent API, no tunnel).</summary>
     public bool DataDirSecure { get; private set; }
@@ -54,6 +56,7 @@ public sealed class ServiceCore
         Quarantine.EventSink = msg => Log.Append("quarantine", msg);
         AgentApi = new AgentApiServer(this, Tokens, AgentAudit);
         Tunnel = new TunnelSupervisor(dataDir, AgentAudit);
+        Processes = new ProcessInspector();
         if (State.LoadDegraded)
         {
             // P1-019: never absorb a corrupt/tampered state file silently.
