@@ -74,6 +74,73 @@ All notable changes to NOVA Clean are documented here.
   constructs, reports the degradation in the IPC agent status, and
   shows degraded health; healthy stores pair, rotate and self-heal
   exactly as before.
+- **Settings did not save — root-caused and fixed (owner report, same
+  session).** The trace of the full path (Settings screen → IPC →
+  service state write → read-back) found the service side sound
+  (serialized dispatch, read-modify-write from current state, atomic
+  integrity-wrapped persistence) and the fault in the DESKTOP: every
+  settings write was fire-and-forget, the service's confirmed
+  `SettingsDto` response was discarded, and the screen kept showing
+  the value the owner had asked for even when the write never landed
+  (his service was intermittently down that morning — see the token
+  store bug — so his saves were failing while looking successful).
+  Now every settings save goes through a serialized confirmed-save
+  path: the service's returned settings are applied to the screen, and
+  a failed save reloads the service's actual values, reverts the
+  toggle, and says plainly that the save did not land. The release
+  gate proves persistence in the owner-shaped section: a batch of the
+  owner's own toggles is set through IPC, the service is restarted,
+  every value is read back through IPC, and the on-disk `state.json`
+  payload is asserted to hold them.
+- **Agent Access and the tunnel are ON by default (owner order).** On
+  a fresh install Agent Access is enabled and, when the tunnel config
+  files are present in the tunnel folder, the service brings the
+  listener and the tunnel up on its own at start — no toggle hunting.
+  The kill switch still turns everything off, the fail-secure gates
+  (data-dir DACL, token store) still hold the door shut when
+  unhealthy, a tamper-degraded state load still forces Agent Access
+  off, and the Phase 1 consent gate for destructive remote EXECUTION
+  is exactly as it was: the door being open is not action approval.
+  When the tunnel files are absent, the Agent Access screen says so
+  plainly — files missing, remote access off, local access
+  unaffected, files are the owner's to place (via the installer, next
+  item) — instead of a dead toggle state. `docs/AGENT_ACCESS.md`
+  updated to match.
+- **Launch honesty + first-run self check (owner complaint).** The
+  desktop shell now checks the whole environment in one pass at
+  launch — service state, data-directory security state (now exposed
+  in health for exactly this), definitions state, agent listener and
+  tunnel state — and shows anything that is not plainly working in
+  ONE banner at the top of the window, with what it means. When the
+  service is unreachable, that one message leads, instead of every
+  screen timing out on its own.
+- **Internet wraps around everything (owner's standing law).** When
+  an online definitions source is configured, the service now checks
+  it BY ITSELF — once shortly after start and every 6 hours — through
+  the same verified Phase 7 channel as a manual check. Offline or
+  unreachable: the current verified definitions stay, nothing
+  degrades, nothing nags. The gate proves the online half (a loopback
+  mock is fetched by the restarted service with no manual check call,
+  and its event log carries the auto-check line) and the offline half
+  is the gate itself: the entire protection and scanning suite runs
+  under the egress block on local strength alone. Cloud reputation:
+  no cloud reputation service exists in this product (the Updates
+  screen has always said so), so there is no lookup to automate —
+  nothing was faked; the setting remains a recorded preference.
+- **The installer is an installation manager (owner's installation
+  law).** (1) Tunnel files: a `tunnel` folder beside the installer
+  exe (config.yml + credentials) is copied by the installer into the
+  data dir tunnel folder during setup, before the service first
+  starts — never by hand again. The gate stages fixture files beside
+  the installer and asserts they landed and the service read them.
+  (2) End-of-install verification: before the installer calls itself
+  done it waits for the service, proves it answers on its IPC pipe,
+  and proves its startup trace shows a completed start with no
+  failure. The verdict is written to `install-verification.txt` and
+  the setup log; on failure the finished page says plainly what did
+  not come up. The gate asserts PASS on the healthy install, and a
+  scratch install with a deliberately corrupted service executable
+  must be reported FAIL by its installer (SMOKE 8/8).
 - **Secondary (same owner-PC evidence).** The owner's service took
   about 151 seconds to start, so Start-Service reported failure while
   the process later came up. The SCM host now heartbeats START_PENDING
