@@ -35,6 +35,42 @@ jobs:
       - name: Build engine (release)
         run: cargo build --manifest-path src/engine/Cargo.toml --release
 
+      - name: "Fetch + verify the pinned cloudflared component (Phase 6 section 3, BUILD TIME ONLY)"
+        shell: pwsh
+        run: |
+          # The ONLY network fetch in the entire release pipeline, and it
+          # happens at build time in CI — never at install time, never at
+          # runtime. The pin (src/installer/cloudflared.pin.txt) is the
+          # contract: exact version, exact SHA-256, exact signer. Any
+          # mismatch fails the release before an installer exists.
+          $pin = @{}
+          Get-Content src\installer\cloudflared.pin.txt | ForEach-Object {
+            $line = $_.Trim()
+            if ($line -and -not $line.StartsWith("#") -and $line.Contains("=")) {
+              $k, $v = $line.Split("=", 2)
+              $pin[$k.Trim()] = $v.Trim()
+            }
+          }
+          foreach ($key in @("version", "url", "sha256", "size", "signer")) {
+            if (-not $pin.ContainsKey($key)) { throw "cloudflared.pin.txt is missing '$key'" }
+          }
+          New-Item -ItemType Directory -Force build\cloudflared | Out-Null
+          $dest = "build\cloudflared\cloudflared.exe"
+          "Downloading pinned cloudflared $($pin.version) from $($pin.url)"
+          Invoke-WebRequest -Uri $pin.url -OutFile $dest
+          $item = Get-Item $dest
+          if ($item.Length -ne [long]$pin.size) { throw "cloudflared size mismatch: got $($item.Length), pin says $($pin.size)" }
+          $hash = (Get-FileHash $dest -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $pin.sha256) { throw "cloudflared SHA-256 mismatch: got $hash, pin says $($pin.sha256) - REFUSING to bundle an unverified binary" }
+          $sig = Get-AuthenticodeSignature $dest
+          "cloudflared Authenticode: status=$($sig.Status), signer=$($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne "Valid") { throw "cloudflared Authenticode signature did not validate (status: $($sig.Status))" }
+          if ($sig.SignerCertificate.Subject -notmatch [regex]::Escape($pin.signer)) { throw "cloudflared signer '$($sig.SignerCertificate.Subject)' does not match the pinned signer '$($pin.signer)'" }
+          # The runtime verification manifest, generated from the exact
+          # staged bytes (same pattern as the Phase 5 recovery manifest).
+          "$hash  cloudflared.exe" | Set-Content build\cloudflared\cloudflared.sha256 -Encoding ascii
+          "cloudflared $($pin.version) verified: sha256=$hash, signer=$($pin.signer), $($item.Length) bytes. Staged with its manifest."
+
       - name: Publish desktop + service (self-contained win-x64)
         run: |
           dotnet publish src/desktop-ui/NovaClean.Desktop.csproj -c Release -r win-x64 --self-contained true -o build\publish\desktop
@@ -53,6 +89,49 @@ jobs:
           # at staging time from the exact payload bytes.
           dotnet publish src/recovery-cli/NovaClean.Recovery.csproj -c Release -r win-x64 --self-contained true -o build\publish\recovery
           if ($LASTEXITCODE -ne 0) { throw "recovery CLI publish failed" }
+
+      - name: "Sign product binaries (Authenticode, Phase 6 section 6 - INERT without the owner's certificate)"
+        shell: pwsh
+        env:
+          NC_CERT_B64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          NC_CERT_PW: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          # Signing is wired but inert: without the owner's certificate
+          # in CI secrets this step logs and skips, and the release is
+          # labelled UNSIGNED (never described as signed). When the
+          # secrets exist, ONLY Nova Inc's own binaries are signed -
+          # Microsoft's runtime files keep Microsoft's signatures and
+          # cloudflared keeps Cloudflare's. Signing happens HERE, on the
+          # publish outputs, so the staging step's manifests (recovery
+          # manifest, SBOM) hash the exact signed bytes that ship.
+          if (-not $env:NC_CERT_B64 -or -not $env:NC_CERT_PW) {
+            "No code-signing certificate configured (WINDOWS_CERT_PFX_BASE64 / WINDOWS_CERT_PASSWORD secrets absent) - skipping Authenticode signing; this release will be labelled UNSIGNED."
+            return
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP "novaclean-signing.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:NC_CERT_B64))
+          try {
+            $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" |
+              Sort-Object FullName -Descending | Select-Object -First 1
+            if ($null -eq $signtool) { throw "signtool.exe not found on the runner" }
+            $targets = @(
+              "build\publish\desktop\NovaClean.exe", "build\publish\desktop\NovaClean.dll", "build\publish\desktop\NovaClean.Ipc.dll",
+              "build\publish\service\NovaCleanService.exe", "build\publish\service\NovaCleanService.dll", "build\publish\service\NovaClean.Ipc.dll",
+              "build\publish\recovery\NovaClean.Recovery.exe",
+              "src\engine\target\release\nova-clean-engine.exe"
+            )
+            foreach ($t in $targets) {
+              if (-not (Test-Path $t)) { throw "Signing target missing: $t" }
+              & $signtool.FullName sign /f $pfx /p $env:NC_CERT_PW /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $t | Out-Null
+              if ($LASTEXITCODE -ne 0) { throw "signtool failed for $t (exit $LASTEXITCODE)" }
+              "signed: $t"
+            }
+            $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($pfx, $env:NC_CERT_PW)
+            $cert.Subject | Set-Content build\signing-subject.txt -Encoding ascii
+            "Authenticode signing complete with certificate: $($cert.Subject)"
+          } finally {
+            Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+          }
 
       - name: Stage installer payload (build\payload - COMPLETE publish outputs, NEVER merged flat)
         shell: pwsh
@@ -87,6 +166,41 @@ jobs:
           $manifestLines | Set-Content build\payload\recovery\recovery-manifest.txt -Encoding ascii
           "Recovery manifest generated:"
           $manifestLines | ForEach-Object { "  $_" }
+          # ---- Phase 6: offline documentation set + dependency
+          # inventory validation + SBOM. The docs land in {app}\docs so
+          # a fully offline install carries its own documentation,
+          # license inventory and bill of materials.
+          New-Item -ItemType Directory -Force build\payload\docs | Out-Null
+          $docFiles = @(
+            "docs\DEPENDENCY_INVENTORY.md", "docs\THIRD-PARTY-LICENSES.md", "docs\REPRODUCIBLE_BUILD.md",
+            "docs\RELEASE_PROCESS.md", "docs\RECOVERY.md", "docs\AGENT_ACCESS.md", "docs\DEFINITIONS.md",
+            "docs\FULL_SCAN.md", "docs\REALTIME_PROTECTION.md", "docs\PRIVACY.md", "docs\dependencies.json"
+          )
+          foreach ($doc in $docFiles) {
+            if (-not (Test-Path $doc)) { throw "Offline documentation file missing from the checkout: $doc" }
+            Copy-Item $doc build\payload\docs\
+          }
+          "Offline documentation staged: $($docFiles.Count) files into payload\docs"
+          # Inventory validation (Phase 6 section 2): the machine-readable
+          # inventory must be complete, and the engine must still be a
+          # single-package, zero-external-crate build as it claims.
+          $inventory = Get-Content docs\dependencies.json -Raw | ConvertFrom-Json
+          if ($inventory.components.Count -lt 10) { throw "Dependency inventory suspiciously small ($($inventory.components.Count) components)" }
+          foreach ($c in $inventory.components) {
+            foreach ($field in @("id", "name", "version", "source", "license", "architecture", "installLocation")) {
+              if (-not $c.$field) { throw "Dependency inventory component '$($c.id)' is missing field '$field'" }
+            }
+          }
+          $lockPackages = (Select-String -Path src\engine\Cargo.lock -Pattern '^\[\[package\]\]' -AllMatches).Count
+          if ($lockPackages -ne 1) { throw "Cargo.lock now contains $lockPackages packages - the engine is no longer zero-external-crate; update the dependency inventory and this gate together" }
+          "Dependency inventory validated: $($inventory.components.Count) components; engine Cargo.lock = 1 package (zero external crates)."
+          # SBOM (SPDX 2.3): one copy installed into {app}\docs, one
+          # published as a release asset. Generated AFTER staging so its
+          # per-file hashes describe the exact payload bytes.
+          New-Item -ItemType Directory -Force build\release | Out-Null
+          .\src\installer\scripts\generate-sbom.ps1 -PayloadDir build\payload -DependenciesJson docs\dependencies.json -Version "0.7.0" -OutputPath build\payload\docs\SBOM.spdx.json -ExtraDir build\cloudflared -BuildId "${{ github.run_id }}"
+          if ($LASTEXITCODE -ne 0) { throw "SBOM generation failed" }
+          Copy-Item build\payload\docs\SBOM.spdx.json build\release\SBOM.spdx.json
 
       - name: "DIAGNOSTIC: name the files the old flat merge corrupted (non-gating)"
         shell: pwsh
@@ -114,7 +228,9 @@ jobs:
             "NovaClean.Ipc.dll",
             "service\NovaCleanService.exe", "service\NovaCleanService.dll", "service\NovaCleanService.runtimeconfig.json", "service\NovaCleanService.deps.json",
             "service\NovaClean.Ipc.dll", "service\engine\nova-clean-engine.exe",
-            "recovery\NovaClean.Recovery.exe", "recovery\recovery-manifest.txt"
+            "recovery\NovaClean.Recovery.exe", "recovery\recovery-manifest.txt",
+            "docs\DEPENDENCY_INVENTORY.md", "docs\THIRD-PARTY-LICENSES.md", "docs\REPRODUCIBLE_BUILD.md",
+            "docs\RECOVERY.md", "docs\AGENT_ACCESS.md", "docs\dependencies.json", "docs\SBOM.spdx.json"
           )
           $missing = $required | Where-Object { -not (Test-Path (Join-Path "build\payload" $_)) }
           if ($missing) { throw "Installer payload is INCOMPLETE - missing: $($missing -join ', ')" }
@@ -126,6 +242,12 @@ jobs:
           # checkout - the installer bundles it for offline first start.
           if (-not (Test-Path "signatures\defs.db")) { throw "Bundled definitions package signatures\defs.db is MISSING - the installer would ship without an offline database (Phase 2)." }
           "Bundled definitions package present: signatures\defs.db ($((Get-Item signatures\defs.db).Length) bytes)"
+          # Phase 6: the cloudflared component staging (outside the
+          # payload, so the installer entry can be component-conditional).
+          foreach ($cf in @("build\cloudflared\cloudflared.exe", "build\cloudflared\cloudflared.sha256")) {
+            if (-not (Test-Path $cf)) { throw "cloudflared component staging is INCOMPLETE - missing: $cf" }
+          }
+          "cloudflared component staged: build\cloudflared ($(Get-Item build\cloudflared\cloudflared.exe | ForEach-Object Length) bytes + manifest)"
 
       - name: Build installer (Inno Setup)
         shell: pwsh
@@ -144,6 +266,32 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
           Get-ChildItem build\release\NovaClean-Setup-*.exe |
             ForEach-Object { "INSTALLER: $($_.Name) $($_.Length) bytes" }
+
+      - name: "Sign the installer (Authenticode, Phase 6 section 6 - INERT without the owner's certificate)"
+        shell: pwsh
+        env:
+          NC_CERT_B64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          NC_CERT_PW: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if (-not $env:NC_CERT_B64 -or -not $env:NC_CERT_PW) {
+            "No code-signing certificate configured - installer stays UNSIGNED and will be labelled as such."
+            return
+          }
+          $installer = Get-ChildItem build\release\NovaClean-Setup-*.exe | Select-Object -First 1
+          $pfx = Join-Path $env:RUNNER_TEMP "novaclean-signing.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:NC_CERT_B64))
+          try {
+            $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" |
+              Sort-Object FullName -Descending | Select-Object -First 1
+            if ($null -eq $signtool) { throw "signtool.exe not found on the runner" }
+            & $signtool.FullName sign /f $pfx /p $env:NC_CERT_PW /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $installer.FullName | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "signtool failed for the installer (exit $LASTEXITCODE)" }
+            $sig = Get-AuthenticodeSignature $installer.FullName
+            if ($sig.Status -ne "Valid") { throw "Installer signature did not validate after signing (status: $($sig.Status))" }
+            "Installer signed and validated: $($sig.SignerCertificate.Subject)"
+          } finally {
+            Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+          }
 
       # ============ RUNTIME SMOKE TEST (gates the release publish) ============
       # v0.1.0 published on compile-green alone and could not start on a real
@@ -251,6 +399,43 @@ jobs:
           reg delete "HKLM\SOFTWARE\NcP5SvcFixture" /f | Out-Null
           "Phase 5 offline-B fixture ready in $offB"
 
+      - name: "OFFLINE prep (Phase 6 section 1/5): block outbound network for the installer + product executables"
+        shell: pwsh
+        run: |
+          # Phase 6's offline proof: from here until OFFLINE teardown,
+          # the installer and every product executable have their
+          # outbound network traffic BLOCKED by Windows Firewall program
+          # rules. Install, first start, the whole smoke gate (IPC,
+          # scans, quarantine, monitoring, remediation, recovery) must
+          # pass under this block. The runner's own tooling (pwsh, the
+          # Actions agent, gh) is NOT in the rule set - the claim is
+          # about the product, and the rules are the evidence. If the
+          # firewall cannot be configured, this step fails loudly rather
+          # than letting the gate claim an offline proof it never made.
+          $group = "NOVA Clean Phase 6 Offline Gate"
+          $installer = Get-ChildItem build\release\NovaClean-Setup-*.exe | Select-Object -First 1
+          if ($null -eq $installer) { throw "Installer exe not found in build\release" }
+          $appRoot = Join-Path $env:ProgramFiles "NovaClean"
+          $programs = [ordered]@{
+            "installer" = $installer.FullName
+            "desktop"   = (Join-Path $appRoot "NovaClean.exe")
+            "service"   = (Join-Path $appRoot "service\NovaCleanService.exe")
+            "engine"    = (Join-Path $appRoot "service\engine\nova-clean-engine.exe")
+            "recovery"  = (Join-Path $appRoot "recovery\NovaClean.Recovery.exe")
+          }
+          foreach ($entry in $programs.GetEnumerator()) {
+            New-NetFirewallRule -DisplayName ("NC-P6-Offline-" + $entry.Key) -Group $group `
+              -Direction Outbound -Program $entry.Value -Action Block -Profile Any -Enabled True | Out-Null
+            "BLOCK outbound: $($entry.Key) -> $($entry.Value)"
+          }
+          New-Item -ItemType Directory -Force build\smoke | Out-Null
+          Get-NetFirewallRule -Group $group | ForEach-Object {
+            $p = $_ | Get-NetFirewallApplicationFilter
+            "$($_.DisplayName) | program=$($p.Program) | action=$($_.Action) | enabled=$($_.Enabled)"
+          } | Set-Content build\smoke\offline-firewall-rules.txt
+          Get-Content build\smoke\offline-firewall-rules.txt | Write-Host
+          "OFFLINE GATE ACTIVE: install + first start + smoke now run with product egress blocked."
+
       - name: "SMOKE 1/6: Install the freshly built installer silently"
         shell: pwsh
         run: |
@@ -277,6 +462,23 @@ jobs:
           $defsDb = Join-Path $env:ProgramData "NovaClean\definitions\defs.db"
           if (-not (Test-Path $defsDb)) { throw "Bundled definitions NOT installed at $defsDb - offline first start would have no verified database (Phase 2)" }
           "Bundled definitions installed: $defsDb"
+          # --- Phase 6: the bundled cloudflared component + the offline
+          # documentation set must be in the installed tree, and the
+          # installed cloudflared must hash to its installed manifest
+          # (the service re-verifies before every launch; SMOKE 5/6
+          # exercises that path end to end).
+          $cfExe = Join-Path $app "cloudflared\cloudflared.exe"
+          $cfManifest = Join-Path $app "cloudflared\cloudflared.sha256"
+          if (-not (Test-Path $cfExe)) { throw "Bundled cloudflared NOT installed at $cfExe - the Phase 6 optional component did not land" }
+          if (-not (Test-Path $cfManifest)) { throw "cloudflared verification manifest NOT installed at $cfManifest" }
+          $cfHash = (Get-FileHash $cfExe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $cfExpected = ((Get-Content $cfManifest -Raw).Split(" ", [StringSplitOptions]::RemoveEmptyEntries) | Where-Object { $_.Length -eq 64 } | Select-Object -First 1)
+          if ($cfHash -ne $cfExpected) { throw "Installed cloudflared hash $cfHash does not match its installed manifest $cfExpected" }
+          "Bundled cloudflared installed and hash-verified: $cfExe ($cfHash)"
+          foreach ($doc in @("docs\DEPENDENCY_INVENTORY.md", "docs\THIRD-PARTY-LICENSES.md", "docs\SBOM.spdx.json", "docs\RECOVERY.md", "docs\dependencies.json")) {
+            if (-not (Test-Path (Join-Path $app $doc))) { throw "Offline documentation NOT installed: $doc" }
+          }
+          "Offline documentation set installed under $app\docs"
 
       - name: "SMOKE 3/6: Service exists, Automatic, reaches Running, startup log sane"
         shell: pwsh
@@ -498,6 +700,12 @@ jobs:
           if (-not $r.p5RecoveryVerifyOk) { throw "SMOKE FAIL: the recovery CLI did not verify its components on the installed tree" }
           if (-not $r.p5TamperRefused) { throw "SMOKE FAIL: the recovery CLI ACCEPTED a byte-tampered engine copy - component verification is broken" }
           "PHASE 5: live chain remediated-verified with traces 0 ($($r.p5LivePlanActions) plan actions), rollback restored persistence from the journal, offline-A remediated-verified traces 0, offline-B hive persistence became pending-boot proposals (state=$($r.p5OfflinePendingVerification)), recovery components verified and the tampered copy refused"
+          if (-not $r.phase6Performed) { throw "SMOKE FAIL: the Phase 6 section did not run" }
+          if (-not $r.p6OnlineIntelligenceOk) { throw "SMOKE FAIL: the Updates screen did not show the honest online-intelligence state (text was: '$($r.p6OnlineIntelligenceText)')" }
+          if (-not $r.p6CloudflaredInstalled) { throw "SMOKE FAIL: the bundled cloudflared component is missing or its installed bytes do not match the installed manifest" }
+          if (-not $r.p6CloudflaredGenuineAccepted) { throw "SMOKE FAIL: the tunnel supervisor did not accept the GENUINE bundled cloudflared (states seen: $($r.p6TunnelGenuineStates))" }
+          if (-not $r.p6CloudflaredTamperRefused) { throw "SMOKE FAIL: the tunnel supervisor did not refuse the byte-tampered cloudflared (last state: $($r.p6TunnelTamperDetail))" }
+          "PHASE 6: online intelligence honestly unavailable (not an error) with local protection live; bundled cloudflared installed + hash-verified, accepted by the supervisor when genuine, REFUSED with a SHA-256 mismatch when tampered"
           if (-not $r.scanRunningCapturedMidScan) { throw "SMOKE FAIL: Scan Running screenshot was not captured mid-scan" }
           if (-not $r.quarantineItemPresent) { throw "SMOKE FAIL: the seeded EICAR was not quarantined by the real-time monitor" }
           if ($r.screenshots.Count -ne 9) { throw "SMOKE FAIL: expected 9 screenshots, got $($r.screenshots.Count)" }
@@ -531,6 +739,14 @@ jobs:
           "No ui-crash.log - clean normal startup."
           Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
 
+      - name: "OFFLINE teardown (Phase 6): remove the product egress block"
+        if: always()
+        shell: pwsh
+        run: |
+          Get-NetFirewallRule -Group "NOVA Clean Phase 6 Offline Gate" -ErrorAction SilentlyContinue |
+            Remove-NetFirewallRule -ErrorAction SilentlyContinue
+          "Offline gate rules removed. Everything between OFFLINE prep and here ran with the product's outbound network blocked."
+
       - name: Collect ProgramData logs into build/smoke (always)
         if: always()
         shell: pwsh
@@ -551,7 +767,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: nova-clean-0.6.0-screenshots
+          name: nova-clean-0.7.0-screenshots
           path: |
             build/smoke/screenshots/**
             build/smoke/smoke-result.json
@@ -579,52 +795,132 @@ jobs:
           $events = Join-Path $env:ProgramData "NovaClean\events.jsonl"
           if (Test-Path $events) { "===== events.jsonl (tail) ====="; Get-Content $events -Tail 15 | Write-Host }
 
-      - name: "SMOKE cleanup: uninstall + remove service (always)"
+      - name: "SMOKE 7/7: Uninstall cleanliness (Phase 6 section 4 - GATING)"
+        shell: pwsh
+        run: |
+          # Phase 6 turns the old always-cleanup into a GATE: the
+          # uninstaller must, BY ITSELF, leave nothing behind except the
+          # documented owner-data keep (quarantine contents). No sc.exe
+          # fallback is allowed to mask a failure here — the fallback
+          # lives in the separate hygiene step AFTER this one.
+          # Phase 5 fixture hygiene first: the rollback restored the
+          # planted Run value + task on purpose (that was the proof).
+          reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v NcP5Evil /f 2>$null | Out-Null
+          schtasks /delete /tn "NcP5EvilTask" /f 2>$null | Out-Null
+          try { Remove-MpPreference -ExclusionPath (Join-Path $PWD "build\smoke\phase5\live") -ErrorAction SilentlyContinue } catch { }
+          $app = Join-Path $env:ProgramFiles "NovaClean"
+          # Remove the gate-staged smoke-driver files from {app}: they
+          # are test-only staging (SMOKE 4.5/6), never installed by the
+          # installer, so the uninstaller is judged on the tree IT
+          # installed. Files first, then any directories left empty.
+          $driverRoot = (Resolve-Path build\publish\smoke-driver).Path
+          Get-ChildItem build\publish\smoke-driver -Recurse -File | ForEach-Object {
+            $target = Join-Path $app $_.FullName.Substring($driverRoot.Length)
+            if (Test-Path $target) { Remove-Item $target -Force }
+          }
+          Get-ChildItem $app -Recurse -Directory -ErrorAction SilentlyContinue |
+            Sort-Object { $_.FullName.Length } -Descending | ForEach-Object {
+              if (-not (Get-ChildItem $_.FullName -Force -ErrorAction SilentlyContinue)) {
+                Remove-Item $_.FullName -Force -ErrorAction SilentlyContinue
+              }
+            }
+          "Gate-staged smoke driver removed from $app"
+          $unins = Join-Path $app "unins000.exe"
+          if (-not (Test-Path $unins)) { throw "SMOKE 7/7 FAIL: uninstaller not found at $unins" }
+          Start-Process $unins -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -PassThru | Out-Null
+          # unins000.exe hands off to a temp copy and exits; wait for the
+          # service registration to disappear.
+          $deadline = (Get-Date).AddSeconds(120)
+          do {
+            Start-Sleep -Seconds 3
+            $svc = Get-Service NovaCleanService -ErrorAction SilentlyContinue
+          } while ($svc -and (Get-Date) -lt $deadline)
+          $failures = @()
+          if ($svc) { $failures += "service NovaCleanService is still registered after uninstall" }
+          if (Test-Path $app) {
+            $left = Get-ChildItem $app -Recurse -Force -ErrorAction SilentlyContinue
+            $failures += "{app} still exists with $($left.Count) leftover entries: $(($left | Select-Object -First 10 -ExpandProperty FullName) -join ', ')"
+          }
+          $runProps = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue
+          if ($runProps -and $runProps."NOVA Clean") { $failures += "HKCU Run value 'NOVA Clean' still present after uninstall" }
+          $data = Join-Path $env:ProgramData "NovaClean"
+          if (Test-Path $data) {
+            $leftovers = Get-ChildItem $data -Recurse -Force -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -notlike "$data\quarantine*" -and $_.FullName -ne $data }
+            if ($leftovers) {
+              $failures += "ProgramData leftovers beyond the documented quarantine keep: $(($leftovers | Select-Object -First 15 -ExpandProperty FullName) -join ', ')"
+            }
+            $kept = Get-ChildItem (Join-Path $data "quarantine") -Recurse -File -ErrorAction SilentlyContinue
+            "Kept by documented owner-data policy: quarantine contents ($($kept.Count) file(s)) under $data\quarantine"
+          }
+          if ($failures) { throw "SMOKE 7/7 FAIL: $($failures -join '; ')" }
+          "SMOKE 7/7 PASSED: uninstaller removed the service, the app tree and the logon entry; ProgramData holds only the kept quarantine contents."
+
+      - name: "Runner hygiene fallback (always, NON-gating): remove anything the gate left behind"
         if: always()
         shell: pwsh
         run: |
+          # Runs only so a failed gate does not poison the shared runner.
+          # It is deliberately AFTER the gating SMOKE 7/7 and its actions
+          # are never part of the product's evidence.
           try {
-            # Phase 5 fixture hygiene: the rollback restored the planted
-            # Run value + task on purpose (that was the proof) — remove
-            # them now so the runner is left clean.
-            reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v NcP5Evil /f 2>$null | Out-Null
-            schtasks /delete /tn "NcP5EvilTask" /f 2>$null | Out-Null
-            try { Remove-MpPreference -ExclusionPath (Join-Path $PWD "build\smoke\phase5\live") -ErrorAction SilentlyContinue } catch { }
-            $unins = Join-Path $env:ProgramFiles "NovaClean\unins000.exe"
-            if (Test-Path $unins) {
-              Start-Process $unins -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -PassThru | Out-Null
-              # unins000.exe hands off to a temp copy and exits; wait for the service to disappear.
-              $deadline = (Get-Date).AddSeconds(90)
-              do {
-                Start-Sleep -Seconds 3
-                $svc = Get-Service NovaCleanService -ErrorAction SilentlyContinue
-              } while ($svc -and (Get-Date) -lt $deadline)
-            }
             $svc = Get-Service NovaCleanService -ErrorAction SilentlyContinue
             if ($svc) {
               Stop-Service NovaCleanService -Force -ErrorAction SilentlyContinue
               sc.exe delete NovaCleanService | Out-Null
-              "Service removed by fallback sc.exe delete."
-            } else {
-              "Service gone (uninstaller removed it)."
+              "Hygiene: service removed by fallback."
             }
-          } catch {
-            Write-Warning "Smoke cleanup was imperfect: $($_.Exception.Message)"
+          } catch { Write-Warning "Hygiene fallback imperfect: $($_.Exception.Message)" }
+
+      - name: "BUILD-INFO.txt (Phase 6 section 6: build provenance record)"
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem build\release\NovaClean-Setup-*.exe | Select-Object -First 1
+          $pin = @{}
+          Get-Content src\installer\cloudflared.pin.txt | ForEach-Object {
+            $line = $_.Trim()
+            if ($line -and -not $line.StartsWith("#") -and $line.Contains("=")) {
+              $k, $v = $line.Split("=", 2); $pin[$k.Trim()] = $v.Trim()
+            }
           }
+          $dotnetInfo = (dotnet --info | Select-String "Version:|RID:" | ForEach-Object { $_.Line.Trim() }) -join "; "
+          $signed = Test-Path build\signing-subject.txt
+          @(
+            "NOVA Clean 0.7.0 - BUILD INFO"
+            "commit: ${{ github.sha }}"
+            "workflow run: ${{ github.run_id }}"
+            "built (UTC): $((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))"
+            "runner: $env:ImageOS / $env:ImageVersion"
+            "rustc: $(rustc --version)"
+            "dotnet: $dotnetInfo"
+            "installer: $($installer.Name) ($($installer.Length) bytes)"
+            "cloudflared component: $($pin.version), sha256 $($pin.sha256), signer $($pin.signer) (pin: src/installer/cloudflared.pin.txt)"
+            "definitions bundled: $((Get-Content signatures\defs.db | Where-Object { $_ -like 'version *' } | Select-Object -First 1))"
+            "authenticode: $(if ($signed) { 'SIGNED - certificate subject in SIGNED.txt' } else { 'UNSIGNED - no certificate configured; see UNSIGNED.txt' })"
+            "classification: Alpha / development build - NOT a production release (Phase 8 qualification decides)"
+          ) | Set-Content build\release\BUILD-INFO.txt -Encoding ascii
+          Get-Content build\release\BUILD-INFO.txt | Write-Host
 
       - name: Checksums (SHA256SUMS.txt via release-checksum.ps1)
         shell: pwsh
         run: .\src\installer\scripts\release-checksum.ps1 -ArtifactDir build\release
 
-      - name: Mark unsigned (honest labelling)
+      - name: Mark signing state (honest labelling, Phase 6 section 6)
         shell: pwsh
-        run: '"UNSIGNED DEVELOPMENT BUILD - no code-signing certificate was used." | Out-File build\release\UNSIGNED.txt'
+        run: |
+          if (Test-Path build\signing-subject.txt) {
+            $subject = (Get-Content build\signing-subject.txt -Raw).Trim()
+            "SIGNED BUILD - Authenticode certificate subject: $subject. Verify with Get-AuthenticodeSignature." | Out-File build\release\SIGNED.txt
+            "Release will ship SIGNED.txt (certificate: $subject)"
+          } else {
+            "UNSIGNED DEVELOPMENT BUILD - no code-signing certificate was used." | Out-File build\release\UNSIGNED.txt
+            "Release will ship UNSIGNED.txt (no certificate configured)."
+          }
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: novaclean-release-windows-x64-unsigned
+          name: novaclean-release-windows-x64
           path: build/release/**
-
       - name: Publish GitHub release
         shell: pwsh
         env:
@@ -633,9 +929,12 @@ jobs:
           $tag = "${{ github.ref_name }}"
           $installer = Get-ChildItem build\release\NovaClean-Setup-*.exe | Select-Object -First 1
           if ($null -eq $installer) { throw "Installer exe not found in build\release" }
-          $notes = "NOVA Clean $tag - v0.6.0, the Phase 5 offline recovery and trusted remediation release - UNSIGNED development build (no code-signing certificate). Verify downloads with SHA256SUMS.txt. WHAT IS NEW: (1) PERSISTENCE INVESTIGATION - the service collects services, drivers, scheduled tasks, startup entries, registry Run/RunOnce, IFEO debuggers, AppInit, Winlogon shell values, hosts entries, Defender configuration and exclusions, and WMI persistence indicators, each as EVIDENCE with a classification (attributed-to-detection / suspicious-location / known-system-location / unattributed) and a written reason; nothing is condemned on presence alone. (2) TRUSTED REMEDIATION - the Rust total-clean engine is now wired into the shipped service: for a CONFIRMED detection it builds a trace map (files, processes, persistence, settings) and an ordered plan; heuristic-only detections are refused at proposal time and stay on the quarantine + owner-confirm path. Every plan executes only through the Phase 1 gate: owner consent to the exact plan, 15-minute expiry, single use, and identity re-verification of EVERY target at execution (the gate fails closed). Actions are journaled with backups before each change and roll back: services are stopped + disabled, never deleted; tasks are removed with their XML journaled; detected files are quarantined, never deleted, and are NOT auto-restored by rollback. (3) POST-CLEAN VERIFICATION - after execution the engine recounts traces and the service rescans: the result is stated as remediated-verified / remediated-unverified / partially-remediated / verification-incomplete, never an absolute eradication claim. (4) OFFLINE RECOVERY - a standalone recovery tool (NovaClean.Recovery.exe, in the recovery folder) plus a service offline path examine a NON-RUNNING Windows installation: it verifies its own components against a build-time SHA-256 manifest before running (a tampered copy is refused - proven in the gate), scans the target offline with the same signed definitions, investigates persistence from READ-ONLY registry hive parsing, and remediates files/tasks/startup entries into a hash-verified store on the target itself. Offline registry hives are NEVER edited: registry persistence found offline becomes a pending-boot proposal that the booted system must re-verify with FRESH owner consent. (5) SEVERE-COMPROMISE PATH - boot/security destruction signals (an attributed driver, disabled Defender/security services, a missing bootloader, widespread attributed persistence) make the product say plainly that in-place cleaning may not suffice and guide evidence preservation, trusted media and clean reinstall. HONEST LIMITS: bootable WinRE/USB media creation is DOCUMENTED in docs/RECOVERY.md, NOT automated by this Alpha build; the recovery trust chain is a build-generated hash manifest plus the self-protection baseline (development-grade key custody, as in Phase 2); definitions remain the Phase 2 seed (EICAR + synthetic self-authored families ONLY - no real-world coverage, no competitive claim); monitoring remains layered user-mode (no kernel driver/minifilter, no pre-execution blocking); NOVA Clean still does not register with Windows Security Center and never disables Defender (the gate verifies Defender state is unchanged by install). Phases 1-4 stand. This release passed the Rust engine gate (141 tests), the .NET test gate (222 tests incl. new Phase 5 hive-parser, classification, gate-recheck, offline-store and verification-state tests), and the expanded CI smoke gate: install, Defender unchanged, service Running, IPC liveness, all 9 screens, the Phase 3 fixture + full-scan proofs, the Phase 4 ransomware simulation + downtime reconciliation, and the new Phase 5 end-to-end proofs - a planted live persistence chain remediated to remediated-verified with traces remaining 0 and rolled back from its journal, offline target A remediated-verified, offline target B hive persistence converted to pending-boot proposals with the honest partially-remediated state, recovery components verified on the installed tree and a byte-tampered copy refused - plus a valid full-window screenshot of every screen (workflow artifact: nova-clean-0.6.0-screenshots)."
-          gh release create $tag --title "NOVA Clean $tag" --notes $notes $installer.FullName build\release\SHA256SUMS.txt build\release\UNSIGNED.txt
+          $marker = if (Test-Path build\release\SIGNED.txt) { "build\release\SIGNED.txt" } else { "build\release\UNSIGNED.txt" }
+          $assets = @($installer.FullName, "build\release\SHA256SUMS.txt", "build\release\SBOM.spdx.json", "build\release\BUILD-INFO.txt", $marker)
+          foreach ($a in $assets) { if (-not (Test-Path $a)) { throw "Release asset missing: $a" } }
+          $notes = "NOVA Clean $tag - v0.7.0, the Phase 6 complete offline installer and release engineering release - UNSIGNED development build (no code-signing certificate was used; see UNSIGNED.txt). Verify downloads with SHA256SUMS.txt; BUILD-INFO.txt records the build provenance. WHAT IS NEW: (1) COMPLETE OFFLINE BUNDLE - the installer now contains everything with zero network at install or first run: desktop, service, Rust engine, the self-contained .NET 8 runtime, the Ed25519-signed seed definitions, configuration, the Phase 5 recovery components, the definitions verification key (compiled into the engine), an offline documentation set installed into the app folder (docs), and the dependency inventory with third-party licenses. The release gate proves it: install, first start and the ENTIRE product proof suite ran with outbound network BLOCKED by firewall rules for the installer and every product executable. (2) CLOUDFLARED, BUNDLED AND VERIFIED - the official cloudflared 2026.11.2 binary (Cloudflare, Inc., Apache-2.0) ships as an optional installer component (default on): fetched at BUILD time only, pinned by SHA-256 in src/installer/cloudflared.pin.txt, Authenticode-validated in the pipeline, installed into the protected app folder with a hash manifest, and re-verified by the service before EVERY launch. The gate exercised the real path end to end: the genuine bundled copy was accepted by the tunnel supervisor, and a byte-tampered copy was REFUSED with a SHA-256 mismatch. Nothing is downloaded at install time or runtime, ever. (3) HONEST OFFLINE FIRST START - the Updates screen now states the online-intelligence position plainly and NOT as an error: unavailable in this build (no cloud reputation service, no update server), with local scanning, monitoring, quarantine and remediation fully active on the bundled verified definitions. (4) INSTALLATION VALIDATION - the installer requires Windows 10+, x64 and UAC elevation; the gate verifies Windows/service/ACL/definitions/IPC/scan/quarantine/startup as before, and now ends with a GATING uninstall check: the uninstaller alone must remove the service, the app tree and the logon entry, and leave nothing in ProgramData except the documented owner-data keep (quarantine contents, deleted only on the owner's explicit YES). The audit behind this found five service data files the old uninstall contract silently left behind; all are covered now and a contract test pins the list. (5) RELEASE ENGINEERING - an SPDX 2.3 SBOM (SBOM.spdx.json) covering every component and every installed file ships as a release asset AND inside the installed docs; the dependency inventory (docs/DEPENDENCY_INVENTORY.md + dependencies.json) records every component's version, source, license, architecture and location; BUILD-INFO.txt records toolchains and provenance; the Authenticode pipeline is wired and inert: configure the WINDOWS_CERT_PFX_BASE64 / WINDOWS_CERT_PASSWORD CI secrets and the same pipeline signs the product binaries and the installer and ships SIGNED.txt instead - the certificate purchase remains the owner's decision, and this build is NOT signed. HONEST LIMITS: classification remains Alpha / unsigned development build - NOT production (Phase 8 qualification decides); definitions remain the Phase 2 seed (EICAR + synthetic self-authored families ONLY - no real-world coverage, no competitive claim); bit-for-bit reproducible builds are NOT claimed (docs/REPRODUCIBLE_BUILD.md states exactly what is pinned and what can be verified); bootable WinRE/USB media creation remains documented-not-automated (docs/RECOVERY.md); monitoring remains layered user-mode (no kernel driver/minifilter, no pre-execution blocking); NOVA Clean still does not register with Windows Security Center and never disables Defender (the gate verifies Defender state is unchanged by install). Phases 1-5 stand. This release passed the Rust engine gate (141 tests), the .NET test gate (240+ tests incl. the new Phase 6 installer-contract tests), and the expanded CI smoke gate under the offline egress block: install, Defender unchanged, service Running, IPC liveness, all 9 screens, definitions verified, Phase 3 fixture + full-scan proofs, Phase 4 ransomware simulation + downtime reconciliation, Phase 5 live + offline remediation chains, Phase 6 cloudflared genuine-accepted / tampered-refused and online-intelligence proofs, a valid full-window screenshot of every screen (workflow artifact: nova-clean-0.7.0-screenshots), and the gating uninstall-cleanliness check."
+          gh release create $tag --title "NOVA Clean $tag" --notes $notes $assets
           if ($LASTEXITCODE -ne 0) {
-            gh release upload $tag $installer.FullName build\release\SHA256SUMS.txt build\release\UNSIGNED.txt --clobber
+            gh release upload $tag $assets --clobber
             if ($LASTEXITCODE -ne 0) { throw "gh release publish failed" }
           }
