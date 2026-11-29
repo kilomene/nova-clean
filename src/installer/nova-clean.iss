@@ -44,8 +44,10 @@
 ; tampered copy is refused (proven in the release gate). Nothing is ever
 ; downloaded at install time or at runtime. The owner still creates the
 ; tunnel + DNS record for win-agt.novamail.store in their own Cloudflare
-; account and puts config.yml + the credentials file in
-; %ProgramData%\NovaClean\tunnel\. See docs/AGENT_ACCESS.md.
+; account; the resulting config.yml + credentials file are placed in a
+; "tunnel" folder beside this installer exe and the installer copies
+; them into %ProgramData%\NovaClean\tunnel\ during setup (v0.9.1 —
+; never by hand). See docs/AGENT_ACCESS.md.
 ;
 ; Uninstall contract: stop + remove the service, delete ONLY app-owned files
 ; and directories. User documents are never touched. Quarantine contents are
@@ -119,6 +121,17 @@ Source: "README-INSTALL.txt"; DestDir: "{app}"; Flags: ignoreversion
 ; upgrade must never clobber a NEWER package the owner has since applied
 ; (activation is counter-monotonic; the bundled seed is counter 1).
 Source: "..\..\signatures\defs.db"; DestDir: "{commonappdata}\NovaClean\definitions"; DestName: "defs.db"; Flags: onlyifdoesntexist
+; v0.9.1 (owner's installation law): tunnel files are placed by the
+; INSTALLER, never by hand. When a folder named "tunnel" sits beside
+; the installer exe holding config.yml + the tunnel credentials file,
+; its contents are copied into the data dir tunnel folder during setup
+; — during the file-copy phase, so before the service first starts
+; ([Run] runs after) — and the tunnel folder's policy DACL (the icacls
+; step in [Run], exactly the DataDirSecurity policy the service
+; re-validates at every start) governs them from the first start.
+; Absent folder = nothing copied (skipifsourcedoesntexist), and the
+; tunnel honestly reports not-configured until the files exist.
+Source: "{src}\tunnel\*"; DestDir: "{commonappdata}\NovaClean\tunnel"; Flags: external skipifsourcedoesntexist recursesubdirs createallsubdirs
 
 [Registry]
 ; Desktop app auto-launch at user logon (per-user; removed on uninstall).
@@ -126,9 +139,10 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Dirs]
 ; P1-002: the full data tree is created at install time so the icacls policy
-; step in [Run] can lock it down before the service first starts. Owner-placed
-; tunnel configuration lives in tunnel\ (config.yml + credentials, created by
-; the owner — never by this installer).
+; step in [Run] can lock it down before the service first starts. Tunnel
+; configuration lives in tunnel\ (config.yml + credentials): since v0.9.1
+; the installer copies it from a "tunnel" folder placed beside the
+; installer exe (see [Files]) — the owner never copies it by hand.
 Name: "{commonappdata}\NovaClean"
 Name: "{commonappdata}\NovaClean\quarantine"
 Name: "{commonappdata}\NovaClean\logs"
@@ -176,6 +190,9 @@ Filename: "{sys}\sc.exe"; Parameters: "stop {#MyServiceName}"; Flags: runhidden 
 Filename: "{sys}\sc.exe"; Parameters: "delete {#MyServiceName}"; Flags: runhidden waituntilterminated; RunOnceId: "DeleteNovaCleanService"
 
 [UninstallDelete]
+; v0.9.1: the end-of-install verification marker is installer-owned
+; evidence; it is removed with the product.
+Type: files; Name: "{app}\install-verification.txt"
 ; ONLY app-owned data: service state, logs and settings under ProgramData.
 ; The quarantine directory is deliberately NOT listed here — it is handled by
 ; the explicit owner prompt in [Code] (kept by default).
@@ -211,6 +228,175 @@ Type: filesandordirs; Name: "{commonappdata}\NovaClean\tunnel"
 Type: filesandordirs; Name: "{commonappdata}\NovaClean\definitions"
 
 [Code]
+{ v0.9.1 END-OF-INSTALL VERIFICATION (owner's installation law): an
+  installer is an installation manager — it proves the software works
+  before it calls itself done. After [Run] has registered and started
+  the service, this verification waits for the service, proves it
+  answers on its IPC pipe, and proves its startup trace shows a
+  completed start with no construction/startup failure. The verdict
+  (PASS, or FAIL naming exactly what did not come up) is written to
+  {app}\install-verification.txt and to the setup log; on FAIL the
+  finished page says so in plain words instead of declaring success.
+  (The v0.9.0 installer declared success on the owner's PC while the
+  service could not start on a machine shaped like his — the false
+  finish this exists to kill.) }
+
+var
+  InstallVerifyOk: Boolean;
+  InstallVerifyDetail: String;
+  TraceFailDetail: String;
+
+function WaitNamedPipeW(lpNamedPipeName: String; nTimeOut: Cardinal): Boolean;
+  external 'WaitNamedPipeW@kernel32.dll stdcall';
+
+function LastPos(SubStr, S: String): Integer;
+var
+  P, Last: Integer;
+  Rest: String;
+begin
+  Last := 0;
+  Rest := S;
+  P := Pos(SubStr, Rest);
+  while P > 0 do
+  begin
+    Last := Last + P;
+    Rest := Copy(Rest, P + Length(SubStr), Length(Rest));
+    P := Pos(SubStr, Rest);
+  end;
+  Result := Last;
+end;
+
+function ServiceStateWord(): String;
+var
+  TmpFile: String;
+  OutText: AnsiString;
+  ResultCode: Integer;
+begin
+  Result := '';
+  TmpFile := ExpandConstant('{tmp}\novaclean-scquery.txt');
+  if Exec(ExpandConstant('{cmd}'), '/C sc.exe query NovaCleanService > "' + TmpFile + '" 2>&1', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  begin
+    if LoadStringFromFile(TmpFile, OutText) then
+    begin
+      if Pos('RUNNING', OutText) > 0 then Result := 'RUNNING'
+      else if Pos('START_PENDING', OutText) > 0 then Result := 'START_PENDING'
+      else if Pos('STOPPED', OutText) > 0 then Result := 'STOPPED'
+      else if Pos('1060', OutText) > 0 then Result := 'NOT_INSTALLED';
+    end;
+  end;
+end;
+
+{ Verdict on the service startup trace: 'OK' when, after the LAST
+  'Service starting.' line, a 'Service startup succeeded' line exists
+  and no 'STARTUP FAILED' line follows it; 'FAILED' (TraceFailDetail
+  carries the failure text) when a failure was recorded for the last
+  start; 'PENDING' otherwise (no trace yet, or the start is still in
+  progress). }
+function StartupTraceVerdict(): String;
+var
+  TracePath: String;
+  Text: AnsiString;
+  LastStart, LastOk, LastFail, FailEnd: Integer;
+begin
+  TraceFailDetail := '';
+  TracePath := ExpandConstant('{commonappdata}\NovaClean\logs\service-startup.log');
+  if not FileExists(TracePath) then begin Result := 'PENDING'; Exit; end;
+  if not LoadStringFromFile(TracePath, Text) then begin Result := 'PENDING'; Exit; end;
+  LastStart := LastPos('Service starting.', Text);
+  if LastStart = 0 then begin Result := 'PENDING'; Exit; end;
+  LastOk := LastPos('Service startup succeeded', Text);
+  LastFail := LastPos('STARTUP FAILED', Text);
+  if (LastFail > LastStart) and (LastFail > LastOk) then
+  begin
+    FailEnd := LastFail + 220;
+    if FailEnd > Length(Text) then FailEnd := Length(Text);
+    TraceFailDetail := Copy(Text, LastFail, FailEnd - LastFail);
+    Result := 'FAILED';
+    Exit;
+  end;
+  if LastOk > LastStart then Result := 'OK'
+  else Result := 'PENDING';
+end;
+
+procedure RunInstallVerification();
+var
+  WaitedSec: Integer;
+  StateWord, Trace, Marker: String;
+  PipeOk: Boolean;
+begin
+  InstallVerifyOk := False;
+  InstallVerifyDetail := '';
+  StateWord := '';
+  Trace := 'PENDING';
+  WaitedSec := 0;
+  { Budget 420s: a healthy service answers in seconds on a normal PC;
+    the owner's slow start (~151 s) and loaded CI runners need the
+    headroom. A service that sits STOPPED after its start attempt, or
+    whose trace records the failure, fails FAST instead of burning
+    the budget. }
+  while WaitedSec <= 420 do
+  begin
+    Trace := StartupTraceVerdict();
+    if Trace = 'FAILED' then
+    begin
+      InstallVerifyDetail := 'the service startup trace reports a startup failure: ' + TraceFailDetail;
+      Break;
+    end;
+    PipeOk := WaitNamedPipeW('\\.\pipe\NovaClean.Service.v1', 1500);
+    if PipeOk and (Trace = 'OK') then
+    begin
+      InstallVerifyOk := True;
+      InstallVerifyDetail := 'service running, IPC pipe answering, startup trace shows a completed start with no failure';
+      Break;
+    end;
+    StateWord := ServiceStateWord();
+    if StateWord = 'NOT_INSTALLED' then
+    begin
+      InstallVerifyDetail := 'the NovaCleanService Windows service is not registered';
+      Break;
+    end;
+    if (StateWord = 'STOPPED') and (WaitedSec >= 20) then
+    begin
+      InstallVerifyDetail := 'the NovaCleanService Windows service is STOPPED and did not come up (its start attempt failed)';
+      Break;
+    end;
+    Sleep(3000);
+    WaitedSec := WaitedSec + 3;
+  end;
+  if (not InstallVerifyOk) and (InstallVerifyDetail = '') then
+    InstallVerifyDetail := 'the service did not answer on its IPC pipe within 420 seconds (last service state: ' + StateWord + ', startup trace verdict: ' + Trace + ')';
+  if InstallVerifyOk then
+    Marker := 'PASS'#13#10
+  else
+    Marker := 'FAIL'#13#10;
+  Marker := Marker +
+    'NOVA Clean end-of-install verification — ' + GetDateTimeString('yyyy-mm-dd hh:nn:ss', '/', ':') + #13#10 +
+    InstallVerifyDetail + #13#10;
+  SaveStringToFile(ExpandConstant('{app}\install-verification.txt'), Marker, False);
+  if InstallVerifyOk then
+    Log('NOVACLEAN INSTALL VERIFICATION: PASS — ' + InstallVerifyDetail)
+  else
+    Log('NOVACLEAN INSTALL VERIFICATION: FAIL — ' + InstallVerifyDetail);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    RunInstallVerification();
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpFinished) and (not InstallVerifyOk) then
+  begin
+    WizardForm.FinishedHeadingLabel.Caption := 'Installation incomplete — the service did not come up';
+    WizardForm.FinishedLabel.Caption :=
+      'NOVA Clean was copied to this PC, but the end-of-install verification FAILED: ' + InstallVerifyDetail + '.' + #13#10#13#10 +
+      'The evidence is in install-verification.txt in the install folder (' + ExpandConstant('{app}') + ') and in the setup log. ' +
+      'Protection is NOT running until the service starts. Re-running the installer after fixing the cause is safe.';
+  end;
+end;
+
 { Uninstall prompt component: quarantine is KEPT by default. The owner may
   explicitly choose to delete it. User documents are never touched either way. }
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
