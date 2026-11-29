@@ -29,11 +29,27 @@ crate tests** — they are not called by the shipped Windows service:
 
 - `behaviour.rs` — behavioural / ransomware scoring (the service's guard
   is its own C# user-mode implementation).
-- `remediation.rs` — Total-Clean remediation planning/execution.
-- `disinfect.rs` — disinfect-or-delete for confirmed infections.
-- `updates.rs` (apply path) — staged update application with rollback.
-  The service uses only manifest *verification* (`verify-update` through
-  the engine binary); nothing in the shipped product applies an update.
+- `disinfect.rs` — disinfect-or-delete for confirmed infections. NOT
+  part of the shipped product (Phase 8 qualification confirmed): the
+  product's answer to a confirmed infection is quarantine plus the
+  consent-gated remediation chain, never automatic deletion.
+- `updates.rs` (program-update apply path) — staged program-update
+  application with rollback. The service uses only manifest
+  *verification* (`verify-update` through the engine binary); nothing
+  in the shipped product applies a program update. (Definitions
+  packages are a different path — `defdb.rs` — and ARE applied by the
+  shipped product; see `docs/DEFINITIONS.md`.)
+
+One module moved out of this list in Phase 5 and the Phase 8
+qualification re-verified its wiring: `remediation.rs` — the
+Total-Clean trace-map and verification model. The engine binary's
+`remediation-trace` / `remediation-verify` serve commands compute
+plans and "traces remaining" verdicts over `snapshot.rs`'s
+`SnapshotPlatform` (which implements `remediation::Platform`), and the
+shipped service calls them through `EngineBridge` for every live and
+offline remediation plan. Plan *execution* is the service's own C#
+`RemediationService` (journaled, consent-gated, identity-re-verified);
+the Rust executor is not invoked by the product.
 - `scan.rs` / `scan_cache.rs` — batch scan orchestration and the
   clean-only scan cache (the service orchestrates scans itself in C#).
 - `agent_proto.rs` — the Agent Access pairing/consent state-machine
