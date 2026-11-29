@@ -104,30 +104,134 @@ public sealed class HealthResult
     public string DefinitionsStatus { get; set; } = "";
     /// <summary>Phase 2: total verified rules (hash + pattern) in the active definitions package.</summary>
     public int DefinitionRuleCount { get; set; }
-    /// <summary>USER-MODE monitoring state (FileSystemWatcher). This is NOT kernel/minifilter interception.</summary>
+    /// <summary>USER-MODE layered monitoring state. This is NOT kernel/minifilter interception.</summary>
     public MonitorState Monitor { get; set; } = new MonitorState();
     public GuardState Guards { get; set; } = new GuardState();
+    /// <summary>Phase 4: integrity verification of the product's own files (self-protection).</summary>
+    public SelfProtectionState SelfProtection { get; set; } = new SelfProtectionState();
     public int QuarantineCount { get; set; }
     public DateTimeOffset UtcNow { get; set; }
 }
 
 public sealed class MonitorState
 {
-    /// <summary>True only while the user-mode FileSystemWatcher monitor is actually running.</summary>
+    /// <summary>True only while the user-mode layered monitor is actually running.</summary>
     public bool Running { get; set; }
-    /// <summary>Always "user-mode-filesystem-watcher" — the honest mechanism label.</summary>
-    public string Mode { get; set; } = "user-mode-filesystem-watcher";
+    /// <summary>Always "user-mode-layered" — the honest mechanism label (Phase 4:
+    /// FileSystemWatcher + process-start observation + persistence watch +
+    /// periodic reconciliation; still NOT kernel interception).</summary>
+    public string Mode { get; set; } = "user-mode-layered";
     public string[] WatchedFolders { get; set; } = Array.Empty<string>();
+    /// <summary>Events dropped from the bounded queue (drop-oldest) since the counter began.</summary>
     public long DroppedEventCount { get; set; }
+    /// <summary>Phase 4: watcher error/overflow events — each one means live events
+    /// may have been lost and a reconciliation sweep was run to recover them.</summary>
+    public long OverflowEventCount { get; set; }
+    /// <summary>Phase 4: files recovered LATE by reconciliation sweeps (missed by
+    /// live watching — overflow, downtime, or drift) and processed after the fact.</summary>
+    public long ReconciledEventCount { get; set; }
+    /// <summary>Phase 4: when the last reconciliation sweep ran (null when none has).</summary>
+    public DateTimeOffset? LastReconciliationUtc { get; set; }
+    /// <summary>Phase 4: true while the process-start observation layer is running.</summary>
+    public bool ProcessWatchRunning { get; set; }
+    /// <summary>Phase 4: true while the removable-media monitor is running.</summary>
+    public bool RemovableMediaRunning { get; set; }
 }
 
 public sealed class GuardState
 {
-    /// <summary>User-mode behavioural ransomware guard: heuristic observation of rename/write bursts in watched folders.</summary>
+    /// <summary>User-mode behavioural ransomware guard: multi-signal scoring over monitor observations.</summary>
     public bool RansomwareGuardRunning { get; set; }
-    public string RansomwareGuardMode { get; set; } = "user-mode-behavioural";
+    public string RansomwareGuardMode { get; set; } = "user-mode-behavioural-multisignal";
     public string RansomwareGuardNote { get; set; } =
-        "User-mode observation only. NOVA Clean has no kernel driver and cannot block writes before they happen.";
+        "User-mode observation only. NOVA Clean has no kernel driver and cannot block writes before they happen. Containment is reactive: quarantine (reversible) and process suspension after a multi-signal incident.";
+    /// <summary>Phase 4: current behavioural score inside the sliding window.</summary>
+    public int CurrentScore { get; set; }
+    /// <summary>Phase 4: score at which the guard raises an alert (event log only).</summary>
+    public int AlertThreshold { get; set; }
+    /// <summary>Phase 4: score (with ≥2 distinct signals) at which containment runs.</summary>
+    public int IncidentThreshold { get; set; }
+    /// <summary>Phase 4: total recorded ransomware incidents.</summary>
+    public int IncidentCount { get; set; }
+    /// <summary>Phase 4: when the most recent incident was recorded (null when none).</summary>
+    public DateTimeOffset? LastIncidentUtc { get; set; }
+}
+
+/// <summary>Phase 4: self-protection integrity verification state.</summary>
+public sealed class SelfProtectionState
+{
+    /// <summary>ok | baseline-created | tamper-detected | unavailable | not-run</summary>
+    public string Status { get; set; } = "not-run";
+    public string Detail { get; set; } = "";
+    public int CheckedCount { get; set; }
+    public string[] TamperedEntries { get; set; } = Array.Empty<string>();
+    public DateTimeOffset? LastCheckUtc { get; set; }
+}
+
+/// <summary>Phase 4: one ransomware incident record, as persisted by the guard.</summary>
+public sealed class IncidentDto
+{
+    public string Id { get; set; } = "";
+    public DateTimeOffset DetectedAtUtc { get; set; }
+    public int Score { get; set; }
+    /// <summary>Distinct behavioural signals that produced the score.</summary>
+    public string[] Signals { get; set; } = Array.Empty<string>();
+    /// <summary>Files involved in the incident's burst (the containment set).</summary>
+    public string[] AffectedFiles { get; set; } = Array.Empty<string>();
+    /// <summary>What containment actually did, per file/process, with outcomes.</summary>
+    public string[] ContainmentActions { get; set; } = Array.Empty<string>();
+    /// <summary>Which process was suspended and why — or why none could be attributed.</summary>
+    public string ProcessAttribution { get; set; } = "";
+    /// <summary>contained | detected</summary>
+    public string Status { get; set; } = "";
+    public string RecoveryGuidance { get; set; } = "";
+}
+
+public sealed class ProtectionIncidentsResult
+{
+    public IncidentDto[] Incidents { get; set; } = Array.Empty<IncidentDto>();
+    public int TotalCount { get; set; }
+}
+
+/// <summary>Phase 4: one currently connected removable volume.</summary>
+public sealed class RemovableVolumeDto
+{
+    public string Root { get; set; } = "";
+    public string Label { get; set; } = "";
+    public long TotalBytes { get; set; }
+    public bool AutorunPresent { get; set; }
+    public bool AutorunSuspicious { get; set; }
+}
+
+/// <summary>Phase 4: the recorded outcome of one removable-volume arrival.</summary>
+public sealed class RemovableScanDto
+{
+    public string Root { get; set; } = "";
+    public DateTimeOffset ArrivedAtUtc { get; set; }
+    public string[] AutorunFindings { get; set; } = Array.Empty<string>();
+    /// <summary>started | deferred | policy-off | unavailable | failed | not-requested</summary>
+    public string ScanState { get; set; } = "";
+    public string ScanMessage { get; set; } = "";
+}
+
+public sealed class UsbListResult
+{
+    public RemovableVolumeDto[] Volumes { get; set; } = Array.Empty<RemovableVolumeDto>();
+    public RemovableScanDto[] Scans { get; set; } = Array.Empty<RemovableScanDto>();
+    public bool ScanOnConnectEnabled { get; set; }
+}
+
+public sealed class UsbImmunizePayload
+{
+    /// <summary>Root of a currently connected removable volume, e.g. "E:\\".</summary>
+    public string Root { get; set; } = "";
+}
+
+public sealed class UsbImmunizeResult
+{
+    public bool Ok { get; set; }
+    public string Root { get; set; } = "";
+    public string Message { get; set; } = "";
 }
 
 public sealed class DetectionDto
@@ -352,6 +456,12 @@ public sealed class SettingsDto
     public bool FullScanIncludeRemovable { get; set; }
     /// <summary>Phase 3: run scans on a below-normal-priority thread (low-priority background mode). Default false.</summary>
     public bool ScanLowPriority { get; set; }
+    /// <summary>Phase 4: scan a removable volume when it connects. Default TRUE (initializer matters: state files written before Phase 4 lack this key and must not silently turn protection off).</summary>
+    public bool UsbScanOnConnect { get; set; } = true;
+    /// <summary>Phase 4: multi-signal ransomware scoring + containment. Default TRUE (see UsbScanOnConnect for why the initializer matters).</summary>
+    public bool RansomwareGuardEnabled { get; set; } = true;
+    /// <summary>Phase 4: process-start observation layer. Default TRUE (see UsbScanOnConnect for why the initializer matters).</summary>
+    public bool ProcessWatchEnabled { get; set; } = true;
 }
 
 public sealed class EventDto
