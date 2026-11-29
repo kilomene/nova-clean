@@ -25,3 +25,10 @@ Thumbs.db
 *.key
 *.pfx
 .env
+# Working / scratch folders — never product source, never pushed (P1-011)
+.resume/
+.resume-check/
+**/smoke/
+nc-evidence/
+# Local build output folder (in addition to bin/ and obj/ above)
+build/
