@@ -1,0 +1,124 @@
+{
+  "version": 3,
+  "targets": {
+    "net8.0-windows7.0": {
+      "NovaClean/0.4.0": {
+        "type": "project",
+        "framework": ".NETCoreApp,Version=v8.0",
+        "dependencies": {
+          "NovaClean.Ipc": "1.0.0"
+        },
+        "compile": {
+          "bin/placeholder/NovaClean.dll": {}
+        },
+        "runtime": {
+          "bin/placeholder/NovaClean.dll": {}
+        },
+        "frameworkReferences": [
+          "Microsoft.WindowsDesktop.App.WPF"
+        ]
+      },
+      "NovaClean.Ipc/1.0.0": {
+        "type": "project",
+        "framework": ".NETCoreApp,Version=v8.0",
+        "compile": {
+          "bin/placeholder/NovaClean.Ipc.dll": {}
+        },
+        "runtime": {
+          "bin/placeholder/NovaClean.Ipc.dll": {}
+        }
+      }
+    }
+  },
+  "libraries": {
+    "NovaClean/0.4.0": {
+      "type": "project",
+      "path": "../desktop-ui/NovaClean.Desktop.csproj",
+      "msbuildProject": "../desktop-ui/NovaClean.Desktop.csproj"
+    },
+    "NovaClean.Ipc/1.0.0": {
+      "type": "project",
+      "path": "../ipc/NovaClean.Ipc.csproj",
+      "msbuildProject": "../ipc/NovaClean.Ipc.csproj"
+    }
+  },
+  "projectFileDependencyGroups": {
+    "net8.0-windows7.0": [
+      "NovaClean >= 0.4.0"
+    ]
+  },
+  "packageFolders": {
+    "/home/hatch/.nuget/packages/": {}
+  },
+  "project": {
+    "version": "0.4.0",
+    "restore": {
+      "projectUniqueName": "/home/hatch/workspace/nova-clean/src/smoke-driver/NovaClean.SmokeDriver.csproj",
+      "projectName": "NovaClean.SmokeDriver",
+      "projectPath": "/home/hatch/workspace/nova-clean/src/smoke-driver/NovaClean.SmokeDriver.csproj",
+      "packagesPath": "/home/hatch/.nuget/packages/",
+      "outputPath": "/home/hatch/workspace/nova-clean/src/smoke-driver/obj/",
+      "projectStyle": "PackageReference",
+      "configFilePaths": [
+        "/home/hatch/.nuget/NuGet/NuGet.Config"
+      ],
+      "originalTargetFrameworks": [
+        "net8.0-windows"
+      ],
+      "sources": {
+        "https://api.nuget.org/v3/index.json": {}
+      },
+      "frameworks": {
+        "net8.0-windows7.0": {
+          "targetAlias": "net8.0-windows",
+          "projectReferences": {
+            "/home/hatch/workspace/nova-clean/src/desktop-ui/NovaClean.Desktop.csproj": {
+              "projectPath": "/home/hatch/workspace/nova-clean/src/desktop-ui/NovaClean.Desktop.csproj"
+            }
+          }
+        }
+      },
+      "warningProperties": {
+        "warnAsError": [
+          "NU1605"
+        ]
+      },
+      "restoreAuditProperties": {
+        "enableAudit": "true",
+        "auditLevel": "low",
+        "auditMode": "direct"
+      }
+    },
+    "frameworks": {
+      "net8.0-windows7.0": {
+        "targetAlias": "net8.0-windows",
+        "imports": [
+          "net461",
+          "net462",
+          "net47",
+          "net471",
+          "net472",
+          "net48",
+          "net481"
+        ],
+        "assetTargetFallback": true,
+        "warn": true,
+        "downloadDependencies": [
+          {
+            "name": "Microsoft.WindowsDesktop.App.Ref",
+            "version": "[8.0.34, 8.0.34]"
+          }
+        ],
+        "frameworkReferences": {
+          "Microsoft.NETCore.App": {
+            "privateAssets": "all"
+          },
+          "Microsoft.WindowsDesktop.App.WPF": {
+            "privateAssets": "none"
+          }
+        },
+        "runtimeIdentifierGraphPath": "/home/hatch/workspace/.dotnet-sdk-8/sdk/8.0.428/PortableRuntimeIdentifierGraph.json"
+      }
+    }
+  }
+}
