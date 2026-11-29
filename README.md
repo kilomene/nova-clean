@@ -35,16 +35,22 @@ control and reporting.
 > inaccessible, excluded and partially scanned counts, a
 > `completed-with-errors` terminal state, and a distinct partial verdict
 > for archives that could not be fully inspected (never "clean").
-> What does **NOT** ship: a **real signature database — that is
-> Phase 2's deliverable** (the shipped scan path uses the engine's
-> built-in pattern rules, today the EICAR test pattern only, plus
-> heuristic scoring; "suspicious" is not "confirmed malware");
-> **update download/apply** (the service only verifies a manually placed
-> update manifest locally; nothing is downloaded, applied, or rolled
-> back); and **kernel anything** — real-time protection is a user-mode
-> directory watcher, **not** equivalent to a filesystem minifilter
-> driver, and NOVA Clean does not claim that it is. No kernel driver is
-> shipped, and no unsigned driver will ever be installed.
+> **Phase 2 (v0.3.0) update:** a real signature database now ships and
+> is wired into the scan path — an Ed25519-signed, versioned
+> definitions package (`docs/DEFINITIONS.md`) that the service and the
+> engine both verify before use, bundled into the installer for
+> offline first start, with signed update packages verified and
+> atomically activated by the update check (rollback protection
+> included; nothing is *downloaded* by the service — packages are
+> staged locally). The bundled seed package's scope is narrow and
+> stated plainly: the EICAR test standard plus synthetic self-authored
+> test families — **not real-world malware coverage**. Heuristic
+> scoring also ships; "suspicious" is still not "confirmed malware".
+> What does **NOT** ship: **kernel anything** — real-time protection
+> is a user-mode directory watcher, **not** equivalent to a filesystem
+> minifilter driver, and NOVA Clean does not claim that it is. No
+> kernel driver is shipped, and no unsigned driver will ever be
+> installed.
 
 ## App icon
 
