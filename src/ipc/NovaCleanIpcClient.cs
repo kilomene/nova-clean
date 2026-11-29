@@ -109,8 +109,46 @@ public sealed class NovaCleanIpcClient
         RequireResult<UsbImmunizeResult>(await SendAsync(Protocol.CmdUsbImmunize,
             new UsbImmunizePayload { Root = root }, ct).ConfigureAwait(false));
 
-    /// <summary>Low-level send used by the typed methods; also handy for protocol tests.</summary>
-    public async Task<IpcResponse> SendAsync(string command, object? payload, CancellationToken ct = default)
+    // Phase 5 — recovery & trusted remediation.
+    /// <summary>Live persistence investigation (read-only tier): evidence with classifications, nothing changed.</summary>
+    public async Task<InvestigationResult> RecoveryInvestigateAsync(CancellationToken ct = default) =>
+        RequireResult<InvestigationResult>(await SendAsync(Protocol.CmdRecoveryInvestigate, null, ct).ConfigureAwait(false));
+
+    /// <summary>Recovery status: component verification, last execution + verification state, pending-boot proposals.</summary>
+    public async Task<RecoveryStatusResult> RecoveryStatusAsync(CancellationToken ct = default) =>
+        RequireResult<RecoveryStatusResult>(await SendAsync(Protocol.CmdRecoveryStatus, null, ct).ConfigureAwait(false));
+
+    /// <summary>Propose a remediation plan for a detection from the last completed scan (privileged tier).
+    /// Returns the agent status carrying the pending plan for the consent flow.</summary>
+    public async Task<AgentStatusResult> RecoveryPlanAsync(string detectionPath, CancellationToken ct = default) =>
+        RequireResult<AgentStatusResult>(await SendAsync(Protocol.CmdRecoveryPlan,
+            new RecoveryPlanPayload { DetectionPath = detectionPath }, ct).ConfigureAwait(false));
+
+    /// <summary>Execute a consented remediation plan (privileged tier; the gate re-verifies consent + identity).
+    /// Execution is synchronous end-to-end (actions + rescan + trace verification), so this call
+    /// carries a 5-minute response window instead of the default ~13 s one.</summary>
+    public async Task<RecoveryExecuteResult> RecoveryExecuteAsync(string planId, CancellationToken ct = default) =>
+        RequireResult<RecoveryExecuteResult>(await SendAsync(Protocol.CmdRecoveryExecute,
+            new RecoveryExecutePayload { PlanId = planId }, ct, responseTimeoutMs: 300_000).ConfigureAwait(false));
+
+    /// <summary>Roll back the most recent remediation execution from its journal (privileged tier).</summary>
+    public async Task<RecoveryRollbackResult> RecoveryRollbackAsync(CancellationToken ct = default) =>
+        RequireResult<RecoveryRollbackResult>(await SendAsync(Protocol.CmdRecoveryRollback, null, ct).ConfigureAwait(false));
+
+    /// <summary>Offline investigation of a non-running Windows installation (privileged tier).</summary>
+    public async Task<InvestigationResult> RecoveryOfflineInvestigateAsync(string targetRoot, CancellationToken ct = default) =>
+        RequireResult<InvestigationResult>(await SendAsync(Protocol.CmdRecoveryOfflineInvestigate,
+            new OfflineTargetPayload { TargetRoot = targetRoot }, ct).ConfigureAwait(false));
+
+    /// <summary>Propose an offline remediation plan for a threat found by scanning the target (privileged tier).</summary>
+    public async Task<AgentStatusResult> RecoveryOfflinePlanAsync(string targetRoot, string threatPath, CancellationToken ct = default) =>
+        RequireResult<AgentStatusResult>(await SendAsync(Protocol.CmdRecoveryOfflinePlan,
+            new OfflinePlanPayload { TargetRoot = targetRoot, ThreatPath = threatPath }, ct).ConfigureAwait(false));
+
+    /// <summary>Low-level send used by the typed methods; also handy for protocol tests.
+    /// <paramref name="responseTimeoutMs"/> overrides the response window for the rare
+    /// synchronous long-running command (recovery.execute); 0 keeps the default.</summary>
+    public async Task<IpcResponse> SendAsync(string command, object? payload, CancellationToken ct = default, int responseTimeoutMs = 0)
     {
         var request = new IpcRequest
         {
@@ -132,7 +170,7 @@ public sealed class NovaCleanIpcClient
         using var pipe = new NamedPipeClientStream(".", _pipeName, PipeDirection.InOut, PipeOptions.Asynchronous,
             TokenImpersonationLevel.Impersonation);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(_connectTimeoutMs + 10000);
+        timeout.CancelAfter(responseTimeoutMs > 0 ? responseTimeoutMs : _connectTimeoutMs + 10000);
         await pipe.ConnectAsync(_connectTimeoutMs).ConfigureAwait(false);
         await Framing.WriteMessageAsync(pipe, bytes, timeout.Token).ConfigureAwait(false);
         byte[]? responseBytes = await Framing.ReadMessageAsync(pipe, timeout.Token).ConfigureAwait(false);
