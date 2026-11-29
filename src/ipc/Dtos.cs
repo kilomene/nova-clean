@@ -525,6 +525,10 @@ public sealed class AgentStatusResult
     public bool AuditLogHealthy { get; set; } = true;
     /// <summary>The audit-write failure, when AuditLogHealthy is false.</summary>
     public string? AuditLogError { get; set; }
+    /// <summary>False when the agent token store failed to initialize (v0.9.1: the token file could not be read, created or migrated). Pairing is then unavailable and the listener is held down, while the rest of the service runs normally; health surfaces this as degraded.</summary>
+    public bool TokenStoreHealthy { get; set; } = true;
+    /// <summary>The token-store initialization failure, when TokenStoreHealthy is false.</summary>
+    public string? TokenStoreError { get; set; }
     /// <summary>stopped | process-running | connected | failed | not-configured — from the tunnel supervisor. "connected" is set only after cloudflared reports a registered tunnel connection.</summary>
     public string TunnelState { get; set; } = "disabled";
     /// <summary>Configured public tunnel hostname (win-agt.novamail.store by decision of the owner).</summary>
