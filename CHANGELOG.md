@@ -27,10 +27,12 @@ All notable changes to NOVA Clean are documented here.
   signature-verified definitions.
 - **Installation validation completed.** Windows 10+ / x64 / UAC
   elevation are enforced by the installer; the uninstall contract now
-  covers every data file the service creates (five were previously
+  covers every data file the service creates (six were previously
   left behind: quarantine journal, protection incidents, integrity
-  baseline, recovery state, scan checkpoint), pinned by a new
-  contract test; the gate ends with a gating uninstall-cleanliness
+  baseline, recovery state, scan checkpoint, and the monitor state
+  file the gate's own uninstall check caught during the release
+  attempts), pinned by a new contract test; the gate ends with a
+  gating uninstall-cleanliness
   check whose only allowed leftover is the documented quarantine keep.
 - **Release engineering.** SPDX 2.3 SBOM ships as a release asset and
   inside the installed docs; `docs/DEPENDENCY_INVENTORY.md` +
