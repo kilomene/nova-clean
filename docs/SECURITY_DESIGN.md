@@ -23,13 +23,22 @@
   config-integrity check beyond the `state.json` HMAC described above.
   This never hides the product from the user/admin and never blocks
   legitimate administration or uninstall.
-- **Updates:** the service verifies a manually placed update manifest
-  locally (`engine verify-update`, HMAC key stored on the PC in
+- **Updates:** two staged, local mechanisms; nothing is downloaded by
+  the shipped product. (1) *Component manifests (Phase 1, retained):*
+  the service verifies a manually placed update manifest locally
+  (`engine verify-update`, HMAC key stored on the PC in
   `%ProgramData%\NovaClean\updates\update-key.bin`, manifest at
-  `updates\manifest.txt`). Nothing is downloaded, applied, or rolled back
-  by the shipped product: a check reports `not-configured`,
+  `updates\manifest.txt`); a check reports `not-configured`,
   `engine-unavailable`, `verified`, `invalid`, or `check-failed`, and a
   verified manifest is explicitly not trusted or applied by the check.
+  (2) *Definition packages (Phase 2):* a package staged at
+  `updates\definitions-package.db` is verified by the engine —
+  Ed25519 signature against the compiled-in release public key (the PC
+  holds no signing key), content hash, strictly validated rules,
+  monotonic counter — and atomically activated, with the previous
+  package kept for one-step rollback. A check reports `applied` or
+  `rejected` with the engine's reason; a rejected package is never
+  trusted or applied. See `docs/DEFINITIONS.md`.
   The Rust engine crate contains an updates module with an apply +
   rollback path (`src/engine/src/updates.rs`), but it is not wired to
   the service and is not part of the shipped product's update flow.
