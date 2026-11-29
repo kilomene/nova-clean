@@ -164,15 +164,21 @@ public sealed class ServiceCore
     }
 
     /// <summary>
-    /// REAL update check: verifies the signed manifest the owner (or a
-    /// future downloader) placed in <DataDir>\updates\manifest.txt with
-    /// the HMAC key in <DataDir>\updates\update-key.bin, via the Rust
-    /// engine. Nothing is downloaded or applied by a check; states are
-    /// honest: not-configured / engine-unavailable / verified / invalid.
+    /// REAL update check (Phase 2 §2): a definition package staged at
+    /// &lt;DataDir&gt;\updates\definitions-package.db is verified by the
+    /// engine — Ed25519 signature against the compiled-in release public
+    /// key, content hash, monotonic counter (rollback protection) — and
+    /// ACTIVATED atomically, with the previous package kept for one-step
+    /// rollback. Activation replaces only the definitions database; no
+    /// program files change and nothing is downloaded by this service.
+    /// The legacy Phase-1 HMAC manifest check still runs when a manifest
+    /// (and no definitions package) is staged. States are honest:
+    /// applied / rejected / not-configured / engine-unavailable / invalid.
     /// </summary>
     public UpdatesCheckResult CheckUpdates()
     {
         string dir = Path.Combine(DataDir, "updates");
+        string defsPackagePath = Path.Combine(dir, "definitions-package.db");
         string manifestPath = Path.Combine(dir, "manifest.txt");
         string keyPath = Path.Combine(dir, "update-key.bin");
         var result = new UpdatesCheckResult
@@ -180,11 +186,53 @@ public sealed class ServiceCore
             CurrentDefinitionsVersion = Engine.DefinitionsVersion,
             CurrentEngineVersion = Engine.Version
         };
+        if (File.Exists(defsPackagePath))
+        {
+            if (!Engine.Available)
+            {
+                result.State = "engine-unavailable";
+                result.Message = "A definitions package is staged but the engine binary is not installed, so it cannot be verified. It has NOT been trusted or applied.";
+                return result;
+            }
+            try
+            {
+                var (applied, detail) = Engine.ApplyDefinitionsPackage(defsPackagePath);
+                if (applied)
+                {
+                    // Archive the activated package so a repeated check
+                    // does not re-apply (and get honestly rejected as a
+                    // stale counter).
+                    string archiveDir = Path.Combine(dir, "applied");
+                    Directory.CreateDirectory(archiveDir);
+                    string archivePath = Path.Combine(archiveDir,
+                        "definitions-package-" + DateTimeOffset.UtcNow.ToUnixTimeSeconds() + ".db");
+                    File.Move(defsPackagePath, archivePath, overwrite: true);
+                    result.State = "applied";
+                    result.CurrentDefinitionsVersion = Engine.DefinitionsVersion;
+                    result.Message = "Definitions package signature VERIFIED (Ed25519) and activated: " + detail +
+                        ". The previous package is kept for rollback. Nothing was downloaded.";
+                    Log.Append("update", "Definitions package activated: " + detail + ".");
+                }
+                else
+                {
+                    result.State = "rejected";
+                    result.Message = "Definitions package FAILED verification and was NOT applied: " + detail +
+                        ". The staged file was left in place for inspection.";
+                    Log.Append("update", "Definitions package rejected: " + detail + ".");
+                }
+            }
+            catch (Exception ex)
+            {
+                result.State = "check-failed";
+                result.Message = "Definitions update could not run: " + ex.Message + ". Nothing was trusted or applied.";
+            }
+            return result;
+        }
         if (!File.Exists(manifestPath) || !File.Exists(keyPath))
         {
             result.State = "not-configured";
-            result.Message = "No update manifest is present. Place a signed manifest at " + manifestPath +
-                " and its key at " + keyPath + " to enable verification. Nothing was downloaded.";
+            result.Message = "No definitions package is staged. Place a signed definitions package at " + defsPackagePath +
+                " to update the offline detection database. Nothing was downloaded.";
             return result;
         }
         if (!Engine.Available)
@@ -283,6 +331,8 @@ public sealed class ServiceCore
             EngineState = Engine.State,
             EngineVersion = Engine.Version,
             DefinitionsVersion = Engine.DefinitionsVersion,
+            DefinitionsStatus = Engine.DefinitionsStatus,
+            DefinitionRuleCount = Engine.DefinitionRuleCount,
             Monitor = new MonitorState
             {
                 Running = Monitor.Running,
