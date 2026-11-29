@@ -49,11 +49,22 @@
           </Grid>
           <Border Style="{StaticResource Nova.Divider}"/>
           <TextBlock Text="{Binding CheckResult}" Style="{StaticResource Nova.Text.Body}"/>
-          <TextBlock Text="A check verifies a definitions package staged locally by an administrator — Ed25519 signature, content hash and monotonic-counter rollback rules, all enforced by the engine — and activates it atomically, keeping the previous package for rollback. This build has no online update source, so with nothing staged the honest result of a check is 'not-configured'. Nothing is downloaded, at install time or here." Style="{StaticResource Nova.Text.Caption}" Margin="0,8,0,0"/>
+          <TextBlock Text="A check first verifies a definitions package staged locally by an administrator, and otherwise downloads the package from the owner configured online source — Ed25519 signature, content hash, expiration and monotonic-counter rollback rules, all enforced by the engine — and activates it atomically, keeping the previous package for rollback. With nothing staged and no source configured the honest result of a check is 'not-configured', and an unreachable source leaves local definitions untouched. Only definitions are ever downloaded; no program binary is applied by an update check." Style="{StaticResource Nova.Text.Caption}" Margin="0,8,0,0"/>
           <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
             <Button Content="Check for updates" Style="{StaticResource Nova.Button.Primary}" Command="{Binding CheckCommand}" Margin="0,0,8,0"/>
             <Button Content="Refresh" Style="{StaticResource Nova.Button.Secondary}" Command="{Binding RefreshCommand}"/>
           </StackPanel>
+          <Border Style="{StaticResource Nova.Divider}"/>
+          <TextBlock Text="Online definitions source (Phase 7)" Style="{StaticResource Nova.Text.Heading}"/>
+          <TextBlock Text="One URL, set by you. A check downloads only the signed definitions package from it — HTTPS, or loopback HTTP for a local test source — and the engine verifies signature, content hash, expiration and counter before anything is applied. Leave it empty for manual packages only. No program binary is ever downloaded by an update check." Style="{StaticResource Nova.Text.Caption}" Margin="0,6,0,0"/>
+          <Grid Margin="0,10,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBox Grid.Column="0" Style="{StaticResource Nova.TextBox}" Text="{Binding UpdateSourceUrl}" Margin="0,0,8,0"/>
+            <Button Grid.Column="1" Content="Save source" Style="{StaticResource Nova.Button.Secondary}" Command="{Binding SaveSourceCommand}"/>
+          </Grid>
         </StackPanel>
       </Border>
     </StackPanel>
