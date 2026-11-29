@@ -1,0 +1,161 @@
+{
+  "AppVersion": "0.1.2.0",
+  "ServiceConnected": true,
+  "HealthServiceState": "running",
+  "HealthEngineAvailable": true,
+  "WatchedFolder": "C:\\Windows\\system32\\config\\systemprofile\\Desktop",
+  "Views": [
+    {
+      "Name": "Dashboard",
+      "Loaded": true,
+      "Error": null,
+      "LayoutOk": false,
+      "LayoutError": "StackPanel horizontal overflow: [41.0..1115.8] vs view width 792.0"
+    },
+    {
+      "Name": "ScanCenter",
+      "Loaded": true,
+      "Error": null,
+      "LayoutOk": true,
+      "LayoutError": null
+    },
+    {
+      "Name": "ScanRunning",
+      "Loaded": true,
+      "Error": null,
+      "LayoutOk": true,
+      "LayoutError": null
+    },
+    {
+      "Name": "Threats",
+      "Loaded": true,
+      "Error": null,
+      "LayoutOk": true,
+      "LayoutError": null
+    },
+    {
+      "Name": "Quarantine",
+      "Loaded": true,
+      "Error": null,
+      "LayoutOk": true,
+      "LayoutError": null
+    },
+    {
+      "Name": "Protection",
+      "Loaded": true,
+      "Error": null,
+      "LayoutOk": true,
+      "LayoutError": null
+    },
+    {
+      "Name": "Updates",
+      "Loaded": true,
+      "Error": null,
+      "LayoutOk": true,
+      "LayoutError": null
+    },
+    {
+      "Name": "Settings",
+      "Loaded": true,
+      "Error": null,
+      "LayoutOk": true,
+      "LayoutError": null
+    },
+    {
+      "Name": "AgentAccess",
+      "Loaded": true,
+      "Error": null,
+      "LayoutOk": true,
+      "LayoutError": null
+    }
+  ],
+  "SidebarOk": true,
+  "SidebarError": null,
+  "ScanPerformed": true,
+  "ScanState": "completed",
+  "ScanFilesScanned": 62,
+  "ScanDetections": 1,
+  "EicarDetected": true,
+  "ScanRunningCapturedMidScan": true,
+  "QuarantineSeeded": true,
+  "QuarantineItemPresent": true,
+  "Screenshots": [
+    {
+      "Screen": "Dashboard",
+      "File": "dashboard.png",
+      "Bytes": 249838,
+      "DistinctColors": 942,
+      "Method": "PrintWindow",
+      "Ok": true
+    },
+    {
+      "Screen": "ScanCenter",
+      "File": "scan-center.png",
+      "Bytes": 142427,
+      "DistinctColors": 621,
+      "Method": "PrintWindow",
+      "Ok": true
+    },
+    {
+      "Screen": "ScanRunning",
+      "File": "scan-running.png",
+      "Bytes": 135817,
+      "DistinctColors": 639,
+      "Method": "PrintWindow",
+      "Ok": true
+    },
+    {
+      "Screen": "Threats",
+      "File": "threats.png",
+      "Bytes": 96850,
+      "DistinctColors": 444,
+      "Method": "PrintWindow",
+      "Ok": true
+    },
+    {
+      "Screen": "Quarantine",
+      "File": "quarantine.png",
+      "Bytes": 115928,
+      "DistinctColors": 511,
+      "Method": "PrintWindow",
+      "Ok": true
+    },
+    {
+      "Screen": "Protection",
+      "File": "protection.png",
+      "Bytes": 179902,
+      "DistinctColors": 740,
+      "Method": "PrintWindow",
+      "Ok": true
+    },
+    {
+      "Screen": "Updates",
+      "File": "updates.png",
+      "Bytes": 107429,
+      "DistinctColors": 488,
+      "Method": "PrintWindow",
+      "Ok": true
+    },
+    {
+      "Screen": "Settings",
+      "File": "settings.png",
+      "Bytes": 165914,
+      "DistinctColors": 634,
+      "Method": "PrintWindow",
+      "Ok": true
+    },
+    {
+      "Screen": "AgentAccess",
+      "File": "agent-access.png",
+      "Bytes": 181746,
+      "DistinctColors": 760,
+      "Method": "PrintWindow",
+      "Ok": true
+    }
+  ],
+  "CrashLogPresent": false,
+  "WindowWidth": 1044,
+  "WindowHeight": 768,
+  "Errors": [],
+  "Passed": false
+}
