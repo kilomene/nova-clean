@@ -13,9 +13,12 @@ any suggested fix.
 
 ## Supported versions
 
-NOVA Clean is in Phase 1 development. Only the latest `main` commit is
-supported. There is no signed production release yet, and no build in this
-repository should be represented as a certified production antivirus.
+NOVA Clean completed its eight-phase build program at v0.9.0 with the
+Phase 8 qualification classification **Alpha**. Only the latest release
+is supported. There is no signed production release yet, and no build in
+this repository should be represented as a certified production
+antivirus. False-positive reports follow the separate process in
+`docs/REPORTING.md`.
 
 ## Rules for contributors
 
