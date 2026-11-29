@@ -92,9 +92,9 @@ public static class Protocol
         "scheduledScanTime",    // string - "HH:mm" 24-hour local time
         "cloudReputation",       // bool   - recorded preference; no cloud lookup is performed by the service itself
         "exclusions",           // string[] - paths excluded from scheduled/monitor event handling
-        "agentAccessEnabled",   // bool   - Phase 9: localhost Agent API listener runs only when true (default false)
+        "agentAccessEnabled",   // bool   - Phase 9: localhost Agent API listener runs only when true (default TRUE since v0.9.1, owner order; kill switch + fail-secure gates still apply)
         "bootScanEnabled",      // bool   - run one quick scan when the service starts (default false)
-        "agentTunnelEnabled",   // bool   - Phase 9: Cloudflare tunnel supervisor runs only when true AND Agent Access is on (default false)
+        "agentTunnelEnabled",   // bool   - Phase 9: Cloudflare tunnel supervisor runs only when true AND Agent Access is on (default TRUE since v0.9.1, owner order)
         "agentTunnelHostname",  // string - public tunnel hostname (default win-agt.novamail.store); DNS is an install-time owner action
         "fullScanIncludeRemovable", // bool - Phase 3: Full Scan also covers ready removable volumes (default false — policy choice, always visible in the coverage report)
         "scanLowPriority",      // bool   - Phase 3: run scans at below-normal thread priority (background mode, default false)
