@@ -689,8 +689,13 @@ public static class SmokeTest
     /// <summary>
     /// Phase 6 §3 proof, driven through the real service over IPC:
     ///   1. The installer's bundled cloudflared component must be present
-    ///      at {app}\cloudflared\cloudflared.exe with its manifest, and
-    ///      the installed bytes must hash to the manifest value.
+    ///      at {app}\service\cloudflared\cloudflared.exe with its
+    ///      manifest, and the installed bytes must hash to the manifest
+    ///      value. (The supervisor resolves the folder from the SERVICE's
+    ///      base directory — the first v0.7.0 gate attempt installed the
+    ///      component at {app}\cloudflared and the supervisor honestly
+    ///      reported not-configured; the installer now matches the
+    ///      supervisor's one accepted location.)
     ///   2. With a fixture tunnel config in place and Agent Access +
     ///      tunnel enabled (owner settings, privileged IPC — the same
     ///      path the UI uses), the supervisor must ACCEPT the genuine
@@ -707,8 +712,8 @@ public static class SmokeTest
     private static async Task RunPhase6Tunnel(SmokeResult result, NovaCleanIpcClient client)
     {
         string appDir = AppContext.BaseDirectory;
-        string exePath = Path.Combine(appDir, "cloudflared", "cloudflared.exe");
-        string manifestPath = Path.Combine(appDir, "cloudflared", "cloudflared.sha256");
+        string exePath = Path.Combine(appDir, "service", "cloudflared", "cloudflared.exe");
+        string manifestPath = Path.Combine(appDir, "service", "cloudflared", "cloudflared.sha256");
         string dataDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NovaClean");
         string tunnelDir = Path.Combine(dataDir, "tunnel");
