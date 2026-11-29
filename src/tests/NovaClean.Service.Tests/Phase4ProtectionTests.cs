@@ -566,7 +566,15 @@ public class MonitorReconciliationTests
         second.Start();
         try
         {
-            var deadline = DateTime.UtcNow.AddSeconds(20);
+            // v0.9.1 robustness fix (test only, assertion unchanged):
+            // the proof is that the planted file IS recovered late and
+            // quarantined — not the stopwatch. The original 20 s
+            // deadline flaked twice under shared-runner load (test
+            // workflow at the v0.9.1 additions head, and the v0.9.1
+            // release job's own test step, both 296/297 with this test
+            // the only failure) while the suite grew heavier. 90 s of
+            // headroom keeps the same proof without the coin flip.
+            var deadline = DateTime.UtcNow.AddSeconds(90);
             while (DateTime.UtcNow < deadline && quarantine.Count == 0)
                 Thread.Sleep(250);
             Assert.Equal(1, quarantine.Count);
