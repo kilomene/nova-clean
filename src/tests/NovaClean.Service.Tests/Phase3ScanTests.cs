@@ -428,10 +428,20 @@ public class ScanManagerPhase3Tests
         });
         var manager = new ScanManager(log, quarantine, state, fake);
 
+        // Positive control: the store really holds a stored object that
+        // the scan could have (wrongly) reached.
+        Assert.True(Directory.EnumerateFiles(quarantine.StoreDirectory).Any(),
+            "fixture broken: the quarantine store is empty");
+
         manager.Start("custom", new[] { scanRoot });
         var status = WaitForTerminal(manager, TimeSpan.FromSeconds(30));
 
-        Assert.DoesNotContain(seenPaths, p => p.Contains("quarantine"));
+        // Nothing UNDER the store directory is scanned. (The data dir's
+        // quarantine-index.json / quarantine-journal.jsonl are ordinary
+        // bookkeeping files outside the store and are scanned normally —
+        // only the neutralised stored objects are excluded, per §8.)
+        string storePrefix = quarantine.StoreDirectory + Path.DirectorySeparatorChar;
+        Assert.DoesNotContain(seenPaths, p => p.StartsWith(storePrefix, StringComparison.OrdinalIgnoreCase));
         Assert.Contains(seenPaths, p => p.EndsWith("regular.txt"));
         Assert.NotNull(status.Coverage);
         Assert.Equal(1, status.Coverage!.QuarantineItemsIntegrityChecked);
