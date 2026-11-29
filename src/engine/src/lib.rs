@@ -32,6 +32,8 @@ pub mod scanner;
 pub mod scripts;
 pub mod sha512;
 pub mod signatures;
+pub mod signed_doc;
+pub mod snapshot;
 pub mod updates;
 
 pub use scanner::{scan_bytes, scan_bytes_with_db, ScanResult, Verdict};
