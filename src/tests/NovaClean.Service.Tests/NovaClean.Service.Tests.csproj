@@ -1,0 +1,66 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Phase 1 §10 proof suite (audit P1-016). These tests exercise the
+         Windows service's security boundaries: pipe authorization, the
+         agent approval gate, quarantine crash-recovery/integrity,
+         cloudflared trust verification, scan accounting, engine timeouts,
+         state-store fail-safe, user-profile enumeration and the data-dir
+         ACL policy. They target net8.0-windows and RUN on the Windows CI
+         runner (see .github/workflows/test.yml and the release gate);
+         on a Linux dev box they compile but cannot execute (Windows
+         registry / ACL / DPAPI / Authenticode APIs).
+         Test-only NuGet packages (nothing here ships in the product):
+           Microsoft.NET.Test.Sdk 17.11.1, xunit 2.9.2,
+           xunit.runner.visualstudio 2.8.2. -->
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>NovaClean.Service.Tests</RootNamespace>
+    <AssemblyName>NovaClean.Service.Tests</AssemblyName>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\windows-service\NovaClean.Service.csproj" />
+    <ProjectReference Include="..\..\ipc\NovaClean.Ipc.csproj" />
+    <!-- Build-order dependency only: the stub engine's output is copied
+         beside the tests by the target below; it is not referenced as an
+         assembly. -->
+    <ProjectReference Include="..\NovaClean.StubEngine\NovaClean.StubEngine.csproj"
+                      ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <!-- Copy the stub engine's framework-dependent output set (apphost exe,
+       dll, deps.json, runtimeconfig.json) into a StubEngine folder beside
+       the test assembly. The stub's assembly name is nova-clean-engine,
+       so the set is copied AS-IS into a temp service dir by
+       EngineBridgeTimeoutTests — <serviceDir>\nova-clean-engine.exe is
+       one of the paths EngineBridge resolves. Items are declared inside
+       the target so they are evaluated after the stub project has built. -->
+  <Target Name="CopyStubEngineOutput" AfterTargets="Build">
+    <!-- The apphost is nova-clean-engine.exe on Windows and extensionless
+         on Linux; the dll/deps/runtimeconfig names are identical everywhere,
+         so the copies are split by which apphost exists. -->
+    <ItemGroup>
+      <_StubEngineFile Include="$(MSBuildThisFileDirectory)..\NovaClean.StubEngine\bin\$(Configuration)\net8.0\nova-clean-engine.dll" />
+      <_StubEngineFile Include="$(MSBuildThisFileDirectory)..\NovaClean.StubEngine\bin\$(Configuration)\net8.0\nova-clean-engine.deps.json" />
+      <_StubEngineFile Include="$(MSBuildThisFileDirectory)..\NovaClean.StubEngine\bin\$(Configuration)\net8.0\nova-clean-engine.runtimeconfig.json" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_StubEngineFile)"
+          DestinationFolder="$(OutDir)StubEngine"
+          SkipUnchangedFiles="true"
+          Condition="Exists('$(MSBuildThisFileDirectory)..\NovaClean.StubEngine\bin\$(Configuration)\net8.0\nova-clean-engine.dll')" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)..\NovaClean.StubEngine\bin\$(Configuration)\net8.0\nova-clean-engine.exe"
+          DestinationFolder="$(OutDir)StubEngine"
+          SkipUnchangedFiles="true"
+          Condition="Exists('$(MSBuildThisFileDirectory)..\NovaClean.StubEngine\bin\$(Configuration)\net8.0\nova-clean-engine.exe')" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)..\NovaClean.StubEngine\bin\$(Configuration)\net8.0\nova-clean-engine"
+          DestinationFolder="$(OutDir)StubEngine"
+          SkipUnchangedFiles="true"
+          Condition="Exists('$(MSBuildThisFileDirectory)..\NovaClean.StubEngine\bin\$(Configuration)\net8.0\nova-clean-engine')" />
+  </Target>
+</Project>
