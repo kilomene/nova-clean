@@ -112,6 +112,7 @@ pub fn extract_zip(bytes: &[u8], limits: &ArchiveLimits) -> ArchiveReport {
                 rep.error = Some("entry count limit".into());
                 break;
             }
+            let flags = u16le(bytes, pos + 6).unwrap_or(0);
             let method = u16le(bytes, pos + 8).unwrap_or(0);
             let comp_size = u32le(bytes, pos + 18).unwrap_or(0) as usize;
             let decl_size = u32le(bytes, pos + 22).unwrap_or(0) as u64;
@@ -133,6 +134,12 @@ pub fn extract_zip(bytes: &[u8], limits: &ArchiveLimits) -> ArchiveReport {
             };
             if !validate_entry_path(&name) {
                 entry.status = EntryStatus::RejectedPath;
+            } else if flags & 0x0001 != 0 {
+                // General-purpose flag bit 0: the entry is encrypted. Its
+                // bytes are ciphertext — they cannot be scanned, and must
+                // be reported as unscanned, never extracted-and-clean
+                // (P1-022: an encrypted ZIP of anything scanned "clean").
+                entry.status = EntryStatus::Error("encrypted entry — content not scanned".into());
             } else if decl_size as usize > limits.max_entry_size {
                 entry.status = EntryStatus::LimitExceeded("declared size over entry limit".into());
             } else {
