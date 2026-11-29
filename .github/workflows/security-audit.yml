@@ -5,17 +5,25 @@ on:
   pull_request:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: cargo audit (advisory, installs if available)
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      # BLOCKING (P1-015): a cargo-audit install failure or any reported
+      # vulnerability fails this job — no advisory mode, no || true.
+      - name: cargo audit (blocking)
+        working-directory: src/engine
         run: |
-          cargo install cargo-audit --locked || echo "cargo-audit install unavailable; skipping"
-          cargo audit --file src/engine/Cargo.toml || true
+          cargo install cargo-audit --locked
+          cargo audit
       - name: Reject committed secrets / malware fixtures
         run: |
           ! grep -RIE --exclude-dir=.git '(BEGIN (RSA |EC )?PRIVATE KEY|api[_-]?key\s*=\s*[^ ]+)' src docs signatures || exit 1
