@@ -504,6 +504,15 @@ public sealed class IpcServer
                 case "usbScanOnConnect": settings.UsbScanOnConnect = RequireBool(pair.Key, pair.Value); break;
                 case "ransomwareGuardEnabled": settings.RansomwareGuardEnabled = RequireBool(pair.Key, pair.Value); break;
                 case "processWatchEnabled": settings.ProcessWatchEnabled = RequireBool(pair.Key, pair.Value); break;
+                case "definitionsUpdateUrl":
+                    {
+                        string v = RequireString(pair.Key, pair.Value).Trim();
+                        if (v.Length > 0 && !OnlineUpdateSource.Validate(v, out _, out string urlError))
+                            throw new RequestException(ErrorCodes.InvalidField,
+                                "definitionsUpdateUrl rejected: " + urlError + ".");
+                        settings.DefinitionsUpdateUrl = v;
+                        break;
+                    }
                 case "agentTunnelHostname":
                     {
                         string v = RequireString(pair.Key, pair.Value).Trim();
