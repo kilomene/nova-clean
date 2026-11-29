@@ -1,0 +1,20 @@
+# NOVA Clean — pinned cloudflared component (Phase 6 §3)
+#
+# The release pipeline downloads EXACTLY this file at BUILD time, refuses
+# to build when the SHA-256 does not match the value below or the
+# Authenticode signature does not validate to Cloudflare, Inc., and
+# bundles it into the installer as the optional "cloudflared" component
+# together with a cloudflared.sha256 manifest generated from the staged
+# bytes. Nothing is downloaded at install time or at runtime.
+#
+# To advance the pin: download the new official release asset, verify its
+# hash against the digest GitHub publishes for the release, verify the
+# Authenticode signer, and update every field below in one commit.
+version=2026.11.2
+asset=cloudflared-windows-amd64.exe
+url=https://github.com/cloudflare/cloudflared/releases/download/2026.11.2/cloudflared-windows-amd64.exe
+sha256=555b46c85582461d189cac30d14ad05480d612613801be9f110b8ce08c5b2113
+size=55470800
+signer=Cloudflare, Inc.
+license=Apache-2.0
+source=https://github.com/cloudflare/cloudflared
