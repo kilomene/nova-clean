@@ -16,6 +16,11 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        // The footer version comes from the assembly itself, never a XAML
+        // literal: the v0.2.0 gate screenshots showed a stale "v0.1.2"
+        // literal in the shipped 0.2.0 UI.
+        var v = typeof(App).Assembly.GetName().Version;
+        VersionFooter.Text = (v == null ? "" : $"v{v.Major}.{v.Minor}.{v.Build} — ") + "unsigned development build";
         DataContext = new MainViewModel();
         _navButtons["Dashboard"] = NavDashboard;
         _navButtons["ScanCenter"] = NavScanCenter;
