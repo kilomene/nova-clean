@@ -7,12 +7,16 @@ namespace NovaClean.Service.Tests;
 /// product's security surface, so its declarations are tested like code.
 ///
 /// The uninstall contract is the one that bit in the Phase 6 audit: the
-/// service creates twelve root-level files in %ProgramData%\NovaClean,
+/// service creates thirteen root-level files in %ProgramData%\NovaClean,
 /// but [UninstallDelete] named only seven of them — quarantine-journal,
 /// protection-incidents, integrity-baseline, recovery-state and
-/// scan-checkpoint would have survived every uninstall forever. This
-/// test pins the full inventory (audited against the service's data-dir
-/// writes) to the installer script, so the two cannot drift apart again.
+/// scan-checkpoint would have survived every uninstall forever. The
+/// thirteenth, monitor-state.json, escaped the audit and was caught by
+/// the release gate's own uninstall check (v0.7.0 attempt 5) — the
+/// user-mode monitor writes it, and the audit had only covered the
+/// store classes. This test pins the full inventory (audited against
+/// the service's data-dir writes) to the installer script, so the two
+/// cannot drift apart again.
 ///
 /// The repo files are located by walking up from the test assembly
 /// directory; in CI the checkout layout guarantees they are found.
@@ -43,7 +47,7 @@ public sealed class Phase6InstallerContractTests
         "quarantine-index.json", "quarantine-journal.jsonl",
         "protection-incidents.jsonl", "integrity-baseline.json",
         "recovery-state.json", "state-integrity.key", "owner.sid",
-        "scan-checkpoint.json"
+        "scan-checkpoint.json", "monitor-state.json"
     };
 
     [Fact]
