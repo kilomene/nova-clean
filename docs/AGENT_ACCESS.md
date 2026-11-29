@@ -155,8 +155,14 @@ with the owner's settings on every settings change:
 
 ## What still needs the owner at install time (by design)
 
-1. **cloudflared itself** — an optional installer component, never
-   bundled; the owner installs Cloudflare's tool separately.
+1. **cloudflared itself** — since Phase 6 it ships inside the
+   installer as an optional component (default on): the official
+   Cloudflare binary, pinned by SHA-256 at build time
+   (`src/installer/cloudflared.pin.txt`) and laid down in
+   `<app>\cloudflared\` with its verification manifest. The owner may
+   deselect the component or replace the binary with their own copy —
+   the service verifies hash + Authenticode before every launch either
+   way, and nothing is ever downloaded at install time or runtime.
 2. **The Cloudflare side** — tunnel creation and the DNS record for
    **win-agt.novamail.store**, in the owner's own Cloudflare account.
    The app never creates DNS records or Cloudflare resources and holds
