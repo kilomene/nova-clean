@@ -299,6 +299,31 @@ jobs:
           for ($k = 0; $k -lt $buf.Length; $k += 4096) { $buf[$k] = [byte]($k % 251) }
           1..60 | ForEach-Object { [System.IO.File]::WriteAllBytes((Join-Path $fixture ("bulk-{0:D3}.bin" -f $_)), $buf) }
           "Fixture ready: $((Get-ChildItem $fixture).Count) files in $fixture"
+          # Phase 3 fixture: the cases the full-system scanner must handle —
+          # hidden + system files, nesting, a Unicode name, a nested EICAR,
+          # an ADS-carrying file (stream content starts with an executable
+          # MZ header and must be flagged), and a junction LOOP back to the
+          # fixture root (the walk must terminate and record the skip).
+          # The smoke driver adds a file it holds locked during the scan.
+          $p3 = Join-Path $PWD "build\smoke\phase3-fixture"
+          New-Item -ItemType Directory -Force (Join-Path $p3 "nested\deep") | Out-Null
+          New-Item -ItemType Directory -Force (Join-Path $p3 "sub") | Out-Null
+          [System.IO.File]::WriteAllText((Join-Path $p3 "plain.txt"), "A plain file.")
+          $hiddenF = Join-Path $p3 "hidden.txt"
+          [System.IO.File]::WriteAllText($hiddenF, "Hidden file - must still be discovered.")
+          (Get-Item $hiddenF -Force).Attributes = [System.IO.FileAttributes]::Hidden
+          $systemF = Join-Path $p3 "system.txt"
+          [System.IO.File]::WriteAllText($systemF, "System-attributed file - must still be discovered.")
+          (Get-Item $systemF -Force).Attributes = [System.IO.FileAttributes]::System
+          [System.IO.File]::WriteAllText((Join-Path $p3 "nested\deep\eicar-p3.com"), $eicar)
+          [System.IO.File]::WriteAllText((Join-Path $p3 "unicode-üñïçødé.txt"), "Unicode-named file.")
+          $adsHost = Join-Path $p3 "ads-host.txt"
+          [System.IO.File]::WriteAllText($adsHost, "An innocent text file carrying a stream.")
+          [System.IO.File]::WriteAllText(($adsHost + ":payload"), "MZ this stream begins with an executable header and must be flagged as suspicious.")
+          $loopLink = Join-Path $p3 "sub\loop"
+          & cmd /c mklink /J "$loopLink" "$p3" | Out-Null
+          if (-not (Test-Path $loopLink)) { throw "SMOKE FAIL: could not create the junction-loop fixture" }
+          "Phase 3 fixture ready in $p3"
           $shots = Join-Path $PWD "build\smoke\screenshots"
           New-Item -ItemType Directory -Force $shots | Out-Null
           $crashLog = Join-Path $env:ProgramData "NovaClean\logs\ui-crash.log"
@@ -306,7 +331,7 @@ jobs:
           $resultPath = Join-Path $env:ProgramData "NovaClean\logs\smoke-result.json"
           if (Test-Path $resultPath) { Remove-Item $resultPath -Force }
           $exe = Join-Path $env:ProgramFiles "NovaClean\NovaClean.SmokeDriver.exe"
-          $smokeArgs = @("--smoke-test", "--smoke-scan-dir", $fixture, "--smoke-screenshots", $shots, "--smoke-out", $resultPath)
+          $smokeArgs = @("--smoke-test", "--smoke-scan-dir", $fixture, "--smoke-phase3-dir", $p3, "--smoke-screenshots", $shots, "--smoke-out", $resultPath)
           $p = Start-Process $exe -ArgumentList $smokeArgs -PassThru
           if (-not $p.WaitForExit(900000)) {
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
@@ -338,6 +363,11 @@ jobs:
           if ($r.definitionsStatus -ne "current") { throw "SMOKE FAIL: service health definitionsStatus was '$($r.definitionsStatus)', expected 'current' (Phase 2)" }
           if ($r.definitionRuleCount -ne 9) { throw "SMOKE FAIL: service health definitionRuleCount was $($r.definitionRuleCount), expected 9 (3 hash + 6 pattern) (Phase 2)" }
           "Definitions in service health: version=$($r.definitionsVersion) status=$($r.definitionsStatus) rules=$($r.definitionRuleCount)"
+          if (-not $r.phase3Performed) { throw "SMOKE FAIL: the Phase 3 section did not run" }
+          if (-not $r.p3FixtureOk) { throw "SMOKE FAIL: Phase 3 fixture scan assertions failed (state=$($r.p3ScanState), finalStatus=$($r.p3FinalStatus), discovered=$($r.p3FilesDiscovered), reparseSkipped=$($r.p3DirectoriesSkippedReparse), streams=$($r.p3StreamsDiscovered), inaccessible=$($r.p3FilesInaccessible), eicar=$($r.p3EicarDetected), streamDetection=$($r.p3StreamDetection))" }
+          if (-not $r.p3ProcessOk) { throw "SMOKE FAIL: Phase 3 process inspection failed (processes=$($r.p3ProcessCount), labelOk=$($r.p3ProcessLabelOk))" }
+          if (-not $r.p3FullScanCancelOk) { throw "SMOKE FAIL: Phase 3 full scan start/cancel failed (filesTotal=$($r.p3FullScanFilesTotal), cancelState=$($r.p3FullScanCancelState), volumes=$($r.p3FullScanVolumesDiscovered))" }
+          "PHASE 3: fixture scan honest (finalStatus=$($r.p3FinalStatus), discovered=$($r.p3FilesDiscovered), streams=$($r.p3StreamsDiscovered)), process inspection ok ($($r.p3ProcessCount) processes), full scan enumerated $($r.p3FullScanFilesTotal) files across $($r.p3FullScanVolumesDiscovered) volume(s) and cancelled cleanly"
           if (-not $r.scanRunningCapturedMidScan) { throw "SMOKE FAIL: Scan Running screenshot was not captured mid-scan" }
           if (-not $r.quarantineItemPresent) { throw "SMOKE FAIL: the seeded EICAR was not quarantined by the real-time monitor" }
           if ($r.screenshots.Count -ne 9) { throw "SMOKE FAIL: expected 9 screenshots, got $($r.screenshots.Count)" }
@@ -385,7 +415,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: nova-clean-0.3.0-screenshots
+          name: nova-clean-0.4.0-screenshots
           path: |
             build/smoke/screenshots/**
             build/smoke/smoke-result.json
@@ -461,7 +491,7 @@ jobs:
           $tag = "${{ github.ref_name }}"
           $installer = Get-ChildItem build\release\NovaClean-Setup-*.exe | Select-Object -First 1
           if ($null -eq $installer) { throw "Installer exe not found in build\release" }
-          $notes = "NOVA Clean $tag - v0.3.0, the Phase 2 real offline detection engine release - UNSIGNED development build (no code-signing certificate). Verify downloads with SHA256SUMS.txt. Phase 2 wires a signed, versioned detection database into the real scan path: Ed25519-signed definition packages (the product ships only the verification key), strict rule validation, monotonic-counter rollback protection, atomic activation with previous-version recovery and expiration warnings. The installer bundles a signed seed package so a fully offline install scans with verified definitions from first start; the seed covers the EICAR test standard plus synthetic self-authored test families ONLY - it is not real-world malware coverage, and no competitive detection is claimed. The service now talks to the engine through a persistent session (no process per file), classification keeps confirmed malware, potentially unwanted and suspicious results separate, and archive coverage accounting counts every skipped entry (a partially inspected archive is never clean). The installer registers the NOVA Clean Service (Automatic start, restart-on-failure recovery) and a per-user logon entry for the desktop app. This release passed the Rust engine gate, the .NET service test gate, and the expanded CI smoke gate on the Windows runner: installer installed, bundled definitions verified by the installed engine (state current, version in service health), a bundled non-EICAR signature detected, a tampered database copy rejected, service Running, IPC liveness, all 9 screens loaded against the live service with clean layout at 1366x768, a real end-to-end scan detecting EICAR, a real monitor quarantine, and a valid full-window screenshot of every screen (workflow artifact: nova-clean-0.3.0-screenshots)."
+          $notes = "NOVA Clean $tag - v0.4.0, the Phase 3 complete full-system scanner release - UNSIGNED development build (no code-signing certificate). Verify downloads with SHA256SUMS.txt. Full Scan now enumerates every supported local mounted volume and traverses from each volume root (system volume incl. Windows/System32/WinSxS, both Program Files, ProgramData, ALL user profiles, Recycle Bin, hidden + system entries, secondary drives; removable volumes per an owner policy setting) through a safe walker: directory reparse points are never descended and every skip is recorded with its reason, overlapping roots are deduplicated, long paths and Unicode are fully traversed, and locked/vanished/changing files are counted, never hidden. Every scan produces a measured coverage report (discovered vs fully/partially analyzed vs unsupported vs inaccessible vs skipped vs changed, alternate data streams, threats, quarantine integrity, named exclusions) and a final status in the spec vocabulary (completed / with exclusions / with inaccessible files / incomplete / cancelled / Threats detected / Threats remediated / Verification required) - plain 'completed' only when coverage was truly complete. Full Scan also investigates services, drivers, scheduled tasks, startup entries, boot files, EFI reachability and Defender configuration from trusted metadata (read-only; nothing is modified or blind-deleted), scans NTFS alternate data streams, and offers a separate, clearly labelled process inspection (process metadata only - NOT a memory scan). Cancelled scans are resumable from a checkpoint; a low-priority scan mode and removable-media policy are owner settings. Raw disk/boot-sector inspection is explicitly NOT included, and firmware, process memory, encrypted or unmountable volumes and unmounted EFI contents remain outside coverage (docs/FULL_SCAN.md). Definitions remain the Phase 2 signed seed package: EICAR plus synthetic self-authored test families ONLY - not real-world malware coverage, and no competitive detection is claimed. This release passed the Rust engine gate (128 tests), the .NET service test gate (incl. new Phase 3 walker/coverage/resume/ADS/process tests), and the expanded CI smoke gate on the Windows runner: installer installed, definitions verified, service Running, IPC liveness, all 9 screens loaded against the live service with clean layout at 1366x768, a Phase 3 fixture scan (junction loop refused and recorded, ADS stream flagged, locked file reported inaccessible, honest non-completed final status), a real process inspection, a real full scan enumerated from the volume roots and cancelled cleanly, a real end-to-end scan detecting EICAR, a real monitor quarantine, and a valid full-window screenshot of every screen (workflow artifact: nova-clean-0.4.0-screenshots)."
           gh release create $tag --title "NOVA Clean $tag" --notes $notes $installer.FullName build\release\SHA256SUMS.txt build\release\UNSIGNED.txt
           if ($LASTEXITCODE -ne 0) {
             gh release upload $tag $installer.FullName build\release\SHA256SUMS.txt build\release\UNSIGNED.txt --clobber
