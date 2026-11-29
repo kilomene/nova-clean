@@ -27,10 +27,19 @@
                 <TextBlock Text="Service: " Style="{StaticResource Nova.Text.BodySecondary}"/>
                 <TextBlock Text="{Binding ServiceVersion}" Style="{StaticResource Nova.Text.BodySecondary}"/>
               </StackPanel>
-              <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                <TextBlock Text="Online intelligence: " Style="{StaticResource Nova.Text.BodySecondary}"/>
-                <TextBlock Text="{Binding OnlineIntelligence}" Style="{StaticResource Nova.Text.BodySecondary}" TextWrapping="Wrap"/>
-              </StackPanel>
+              <!-- A Grid, not a horizontal StackPanel: a StackPanel measures
+                   children at infinite width, so the long wrapping value
+                   overflowed the view (1666px vs 792px) and failed the
+                   v0.7.0 gate's layout assertion. The * column bounds the
+                   value so it wraps inside the card. -->
+              <Grid Margin="0,4,0,0">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="Online intelligence: " Style="{StaticResource Nova.Text.BodySecondary}"/>
+                <TextBlock Grid.Column="1" Text="{Binding OnlineIntelligence}" Style="{StaticResource Nova.Text.BodySecondary}" TextWrapping="Wrap"/>
+              </Grid>
             </StackPanel>
           </StackPanel>
           <Border Style="{StaticResource Nova.Divider}"/>
