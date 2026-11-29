@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using Microsoft.Win32;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -121,6 +123,20 @@ public static class SmokeTest
         public int P4UsbVolumes { get; set; }
         public string? P4SelfProtectionStatus { get; set; }
         public bool P4SelfProtectionOk { get; set; }
+        // ---- Phase 5: recovery & trusted remediation proofs ----
+        public bool Phase5Performed { get; set; }
+        public bool P5RecoveryVerifyOk { get; set; }
+        public bool P5TamperRefused { get; set; }
+        public int P5LivePlanActions { get; set; }
+        public string? P5LiveVerification { get; set; }
+        public int P5LiveTraces { get; set; }
+        public bool P5LiveOk { get; set; }
+        public bool P5RollbackOk { get; set; }
+        public string? P5OfflineVerification { get; set; }
+        public int P5OfflineTraces { get; set; }
+        public bool P5OfflineOk { get; set; }
+        public string? P5OfflinePendingVerification { get; set; }
+        public bool P5OfflinePendingOk { get; set; }
         public List<ShotResult> Screenshots { get; } = new List<ShotResult>();
         public bool CrashLogPresent { get; set; }
         public double WindowWidth { get; set; }
@@ -162,6 +178,7 @@ public static class SmokeTest
         Progress("run started");
         string? scanDir = ArgValue(args, "--smoke-scan-dir");
         string? phase3Dir = ArgValue(args, "--smoke-phase3-dir");
+        string? phase5Root = ArgValue(args, "--smoke-phase5-root");
         string? shotsDir = ArgValue(args, "--smoke-screenshots");
         var client = AppServices.Client;
 
@@ -436,6 +453,34 @@ public static class SmokeTest
                     " accounted=" + result.P4FilesAccounted + "/" + result.P4FilesCreated);
             }
 
+            // ---- Phase 5. Recovery & trusted remediation: the workflow
+            // planted a live persistence chain (EICAR payload + HKCU Run
+            // value + scheduled task [+ Defender exclusion where allowed]),
+            // an offline target A (payload + task XML + startup file) and
+            // an offline target B (payload + real registry hives carrying
+            // a Run entry and a service). This section runs the REAL
+            // product path — scan, investigate, plan, owner consent via
+            // the same IPC the UI uses, execute, verify — then rolls the
+            // live execution back. The recovery CLI must verify its
+            // components on the installed tree and REFUSE a tampered copy.
+            // Runs BEFORE the Protection capture so the screenshot shows
+            // the real post-remediation recovery state.
+            if (phase5Root != null)
+            {
+                result.Phase5Performed = true;
+                try
+                {
+                    await RunPhase5(result, client, phase5Root);
+                }
+                catch (Exception ex)
+                {
+                    result.Errors.Add("phase5 section failed: " + ex.GetType().Name + ": " + ex.Message);
+                }
+                Progress("phase5 done: live=" + result.P5LiveOk + " rollback=" + result.P5RollbackOk +
+                    " offline=" + result.P5OfflineOk + " pending=" + result.P5OfflinePendingOk +
+                    " verifyCli=" + result.P5RecoveryVerifyOk + " tamperRefused=" + result.P5TamperRefused);
+            }
+
             await CaptureScreen(result, window, mainVm, "Protection", shotsDir, "protection.png");
             await CaptureScreen(result, window, mainVm, "Updates", shotsDir, "updates.png");
             await CaptureScreen(result, window, mainVm, "Settings", shotsDir, "settings.png");
@@ -538,6 +583,8 @@ public static class SmokeTest
             (!result.Phase3Performed || (result.P3FixtureOk && result.P3ProcessOk && result.P3FullScanCancelOk)) &&
             (!result.Phase4Performed || (result.P4IncidentDetected && result.P4NoDeletionOk &&
                 result.P4ReconcileOk && result.P4UsbListOk && result.P4SelfProtectionOk)) &&
+            (!result.Phase5Performed || (result.P5LiveOk && result.P5RollbackOk && result.P5OfflineOk &&
+                result.P5OfflinePendingOk && result.P5RecoveryVerifyOk && result.P5TamperRefused)) &&
             (!result.QuarantineSeeded || result.QuarantineItemPresent) &&
             (shotsDir == null || (result.Screenshots.Count == 9 && result.Screenshots.All(s => s.Ok))) &&
             !result.CrashLogPresent;
@@ -560,6 +607,165 @@ public static class SmokeTest
         {
             return false;
         }
+    }
+
+    // ---------------- Phase 5 helpers ----------------
+
+    /// <summary>Starts a custom scan of one directory and waits for its terminal state.</summary>
+    private static async Task<ScanStatusResult?> StartScanAndWaitAsync(NovaCleanIpcClient client, string dir)
+    {
+        await client.StartScanAsync("custom", new[] { dir });
+        var deadline = DateTime.UtcNow.AddSeconds(300);
+        ScanStatusResult? status = null;
+        while (DateTime.UtcNow < deadline)
+        {
+            status = await client.ScanStatusAsync();
+            if (status.State != "running") break;
+            await Task.Delay(500);
+        }
+        return status;
+    }
+
+    private static bool RunValuePresent(string name)
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+        return key?.GetValue(name) != null;
+    }
+
+    /// <summary>Runs a process to completion (output drained); returns its exit code, or -1 when it could not run.</summary>
+    private static int RunProcess(string exe, string arguments)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = exe,
+                Arguments = arguments,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            using var proc = Process.Start(psi);
+            if (proc == null) return -1;
+            var stdout = proc.StandardOutput.ReadToEndAsync();
+            var stderr = proc.StandardError.ReadToEndAsync();
+            if (!proc.WaitForExit(120000)) { try { proc.Kill(); } catch (Exception) { } return -1; }
+            Task.WaitAll(new Task[] { stdout, stderr }, 5000);
+            return proc.ExitCode;
+        }
+        catch (Exception)
+        {
+            return -1;
+        }
+    }
+
+    /// <summary>
+    /// The Phase 5 end-to-end proof. LIVE: the planted chain (payload +
+    /// Run value + task) is investigated (Run entry attributed), planned
+    /// by the engine, consented, executed — afterwards the file is in
+    /// quarantine, the Run value and task are gone, and the service's own
+    /// verification reports remediated-verified with 0 traces. ROLLBACK
+    /// then restores the Run value and the task from the journal (the
+    /// quarantined payload is deliberately NOT auto-restored). OFFLINE A:
+    /// payload + task file + startup file are remediated into the
+    /// target-local store, remediated-verified, traces 0. OFFLINE B: the
+    /// hive-carried Run entry + service become boot-pending actions; the
+    /// pending-boot proposal file exists and the honest state is
+    /// partially-remediated (an offline pass can never claim more).
+    /// Finally the recovery CLI verifies the installed components and
+    /// refuses a copy whose engine byte was flipped.
+    /// </summary>
+    private static async Task RunPhase5(SmokeResult result, NovaCleanIpcClient client, string phase5Root)
+    {
+        string appDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NovaClean");
+        string recoveryExe = Path.Combine(appDir, "recovery", "NovaClean.Recovery.exe");
+
+        // -- Recovery CLI: component verification on the installed tree --
+        result.P5RecoveryVerifyOk = File.Exists(recoveryExe) && RunProcess(recoveryExe, "verify-components") == 0;
+
+        // -- Recovery CLI: a byte-tampered engine copy is refused --
+        string tamperRoot = Path.Combine(Path.GetTempPath(), "nc-p5-tamper-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(tamperRoot, "service", "engine"));
+            Directory.CreateDirectory(Path.Combine(tamperRoot, "recovery"));
+            File.Copy(Path.Combine(appDir, "service", "engine", "nova-clean-engine.exe"),
+                Path.Combine(tamperRoot, "service", "engine", "nova-clean-engine.exe"));
+            File.Copy(Path.Combine(appDir, "service", "NovaCleanService.dll"),
+                Path.Combine(tamperRoot, "service", "NovaCleanService.dll"));
+            File.Copy(recoveryExe, Path.Combine(tamperRoot, "recovery", "NovaClean.Recovery.exe"));
+            File.Copy(Path.Combine(appDir, "recovery", "recovery-manifest.txt"),
+                Path.Combine(tamperRoot, "recovery", "recovery-manifest.txt"));
+            string tamperedEngine = Path.Combine(tamperRoot, "service", "engine", "nova-clean-engine.exe");
+            byte[] bytes = File.ReadAllBytes(tamperedEngine);
+            bytes[bytes.Length / 2] ^= 0xFF;
+            File.WriteAllBytes(tamperedEngine, bytes);
+            int tamperExit = RunProcess(Path.Combine(tamperRoot, "recovery", "NovaClean.Recovery.exe"),
+                "verify-components --dir \"" + tamperRoot + "\"");
+            result.P5TamperRefused = tamperExit != 0;
+        }
+        finally
+        {
+            try { Directory.Delete(tamperRoot, true); } catch (Exception) { }
+        }
+
+        // -- LIVE scenario --
+        string liveDir = Path.Combine(phase5Root, "live");
+        string liveFile = Path.Combine(liveDir, "payload.exe");
+        var liveScan = await StartScanAndWaitAsync(client, liveDir);
+        bool liveDetected = liveScan != null && liveScan.Detections.Any(d =>
+            string.Equals(d.Path, liveFile, StringComparison.OrdinalIgnoreCase));
+        var investigation = await client.RecoveryInvestigateAsync();
+        bool runAttributed = investigation.Entries.Any(e =>
+            e.Name.IndexOf("NcP5Evil", StringComparison.OrdinalIgnoreCase) >= 0 &&
+            e.Classification == "attributed-to-detection");
+        var planStatus = await client.RecoveryPlanAsync(liveFile);
+        result.P5LivePlanActions = planStatus.PendingPlanActions.Length;
+        await client.AgentConsentAsync(true, planStatus.PendingPlanId);
+        var exec = await client.RecoveryExecuteAsync(planStatus.PendingPlanId);
+        result.P5LiveVerification = exec.VerificationState;
+        result.P5LiveTraces = exec.TracesRemaining;
+        string taskFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            "System32", "Tasks", "NcP5EvilTask");
+        result.P5LiveOk = liveDetected && runAttributed &&
+            exec.VerificationState == "remediated-verified" && exec.TracesRemaining == 0 &&
+            !File.Exists(liveFile) && !RunValuePresent("NcP5Evil") && !File.Exists(taskFile);
+
+        // -- Rollback: persistence returns from the journal; the detected
+        // file itself stays quarantined (restoring it is a separate,
+        // explicit owner decision in the Quarantine screen). --
+        var rollback = await client.RecoveryRollbackAsync();
+        result.P5RollbackOk = rollback.Ok && RunValuePresent("NcP5Evil") && File.Exists(taskFile);
+
+        // -- OFFLINE A: real remediation into the target-local store --
+        string offA = Path.Combine(phase5Root, "offline-a");
+        await StartScanAndWaitAsync(client, offA);
+        var planA = await client.RecoveryOfflinePlanAsync(offA, "C:\\Users\\Victim\\Downloads\\payload.exe");
+        await client.AgentConsentAsync(true, planA.PendingPlanId);
+        var execA = await client.RecoveryExecuteAsync(planA.PendingPlanId);
+        result.P5OfflineVerification = execA.VerificationState;
+        result.P5OfflineTraces = execA.TracesRemaining;
+        result.P5OfflineOk = execA.VerificationState == "remediated-verified" && execA.TracesRemaining == 0 &&
+            !File.Exists(Path.Combine(offA, "Users", "Victim", "Downloads", "payload.exe")) &&
+            // The same-name sibling in the Startup folder must be gone
+            // too: a plan/verification built on only the named file would
+            // leave it behind and still claim remediated-verified.
+            !File.Exists(Path.Combine(offA, "Users", "Victim", "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "payload-startup.exe")) &&
+            !File.Exists(Path.Combine(offA, "Windows", "System32", "Tasks", "NcP5EvilTask")) &&
+            Directory.Exists(Path.Combine(offA, "NovaCleanRecovery", "quarantine"));
+
+        // -- OFFLINE B: hive persistence becomes pending-boot proposals --
+        string offB = Path.Combine(phase5Root, "offline-b");
+        await StartScanAndWaitAsync(client, offB);
+        var planB = await client.RecoveryOfflinePlanAsync(offB, "C:\\Users\\Victim\\Downloads\\payload.exe");
+        bool planHasPending = planB.PendingPlanActions.Any(a => a.Type == "boot-pending");
+        await client.AgentConsentAsync(true, planB.PendingPlanId);
+        var execB = await client.RecoveryExecuteAsync(planB.PendingPlanId);
+        result.P5OfflinePendingVerification = execB.VerificationState;
+        result.P5OfflinePendingOk = planHasPending && execB.PendingBootActions > 0 &&
+            File.Exists(Path.Combine(offB, "NovaCleanRecovery", "pending-boot-remediation.json")) &&
+            execB.VerificationState == "partially-remediated";
     }
 
     // ---------------- Phase 4 helpers ----------------
