@@ -44,7 +44,7 @@
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <StackPanel>
               <TextBlock Text="Cloud reputation" Style="{StaticResource Nova.Text.Body}"/>
-              <TextBlock Text="Recorded preference. The service itself performs no cloud lookup in this build." Style="{StaticResource Nova.Text.Caption}"/>
+              <TextBlock Text="Cloud reputation lookups are not performed in this build — this setting currently has no effect." Style="{StaticResource Nova.Text.Caption}"/>
             </StackPanel>
             <ToggleButton Grid.Column="1" Style="{StaticResource Nova.Toggle}" IsChecked="{Binding CloudReputation}" VerticalAlignment="Center"/>
           </Grid>
