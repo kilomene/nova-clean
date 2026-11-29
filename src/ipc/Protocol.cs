@@ -100,7 +100,8 @@ public static class Protocol
         "scanLowPriority",      // bool   - Phase 3: run scans at below-normal thread priority (background mode, default false)
         "usbScanOnConnect",     // bool   - Phase 4: scan a removable volume when it connects (default true)
         "ransomwareGuardEnabled", // bool - Phase 4: multi-signal ransomware scoring + containment (default true)
-        "processWatchEnabled"   // bool   - Phase 4: process-start observation layer (default true)
+        "processWatchEnabled",  // bool   - Phase 4: process-start observation layer (default true)
+        "definitionsUpdateUrl"  // string - Phase 7: the ONE online definitions update source URL (HTTPS or loopback HTTP; empty = no online source, default)
     };
 }
 
