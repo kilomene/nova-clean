@@ -45,6 +45,11 @@ public static class Protocol
     public const string CmdAgentRotateToken = "agent.rotateToken";
     public const string CmdAgentAudit = "agent.audit";
     public const string CmdAgentStatus = "agent.status";
+    // Phase 3 — separate, clearly labelled process inspection. Read-only:
+    // returns metadata about running processes (paths, hashes, modules,
+    // indicators). It is NOT a memory scan and is never part of Full Scan
+    // disk coverage.
+    public const string CmdProcessInspect = "process.inspect";
 
     /// <summary>Every command the server will ever dispatch. Anything else is an error.</summary>
     public static readonly string[] AllCommands =
@@ -52,7 +57,8 @@ public static class Protocol
         CmdHealth, CmdScanStart, CmdScanCancel, CmdScanStatus,
         CmdQuarantineList, CmdQuarantineRestore, CmdQuarantineDelete,
         CmdSettingsGet, CmdSettingsSet, CmdEventsList, CmdUpdatesCheck,
-        CmdAgentConsent, CmdAgentKillSwitch, CmdAgentRotateToken, CmdAgentAudit, CmdAgentStatus
+        CmdAgentConsent, CmdAgentKillSwitch, CmdAgentRotateToken, CmdAgentAudit, CmdAgentStatus,
+        CmdProcessInspect
     };
 
     /// <summary>
@@ -69,7 +75,9 @@ public static class Protocol
         "agentAccessEnabled",   // bool   - Phase 9: localhost Agent API listener runs only when true (default false)
         "bootScanEnabled",      // bool   - run one quick scan when the service starts (default false)
         "agentTunnelEnabled",   // bool   - Phase 9: Cloudflare tunnel supervisor runs only when true AND Agent Access is on (default false)
-        "agentTunnelHostname"   // string - public tunnel hostname (default win-agt.novamail.store); DNS is an install-time owner action
+        "agentTunnelHostname",  // string - public tunnel hostname (default win-agt.novamail.store); DNS is an install-time owner action
+        "fullScanIncludeRemovable", // bool - Phase 3: Full Scan also covers ready removable volumes (default false — policy choice, always visible in the coverage report)
+        "scanLowPriority"       // bool   - Phase 3: run scans at below-normal thread priority (background mode, default false)
     };
 }
 
