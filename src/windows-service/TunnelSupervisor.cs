@@ -201,7 +201,7 @@ public sealed class TunnelSupervisor
             if (binary == null)
             {
                 _state = "not-configured";
-                _detail = "cloudflared is not installed at " + CloudflaredPath + ". It is an optional installer component (never bundled); install it there with its cloudflared.sha256 verification manifest, place the tunnel config in the service data folder, then toggle the tunnel off and on.";
+                _detail = "cloudflared is not installed at " + CloudflaredPath + ". It ships as an optional component of the NOVA Clean installer (build-time pinned and hash-verified — never downloaded at runtime); re-run the installer with the Cloudflare Tunnel component selected, or place a verified copy there with its cloudflared.sha256 verification manifest, place the tunnel config in the service data folder, then toggle the tunnel off and on.";
                 return;
             }
             if (!File.Exists(ConfigPath))
