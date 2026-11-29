@@ -25,7 +25,8 @@ public static class PipeAuthorization
     public static readonly string[] ReadOnlyCommands =
     {
         Protocol.CmdHealth, Protocol.CmdScanStatus, Protocol.CmdQuarantineList,
-        Protocol.CmdEventsList, Protocol.CmdSettingsGet, Protocol.CmdAgentStatus
+        Protocol.CmdEventsList, Protocol.CmdSettingsGet, Protocol.CmdAgentStatus,
+        Protocol.CmdProcessInspect
     };
 
     /// <summary>Commands restricted to SYSTEM / Administrators / the recorded owner SID.</summary>
@@ -333,6 +334,8 @@ public sealed class IpcServer
                     return IpcResponse.Success(id, HandleAgentRotateToken());
                 case Protocol.CmdAgentAudit:
                     return IpcResponse.Success(id, HandleAgentAudit(request));
+                case Protocol.CmdProcessInspect:
+                    return IpcResponse.Success(id, HandleProcessInspect(request));
                 default:
                     return IpcResponse.Error(id, ErrorCodes.UnknownCommand, "Unknown command: " + request.Command);
             }
@@ -385,7 +388,7 @@ public sealed class IpcServer
                     throw new RequestException(ErrorCodes.InvalidField, "Invalid scan path entry.");
         try
         {
-            return _core.Scans.Start(payload.Mode, payload.Paths);
+            return _core.Scans.Start(payload.Mode, payload.Paths, payload.Resume);
         }
         catch (ArgumentException ex)
         {
@@ -395,6 +398,17 @@ public sealed class IpcServer
         {
             throw new RequestException(ErrorCodes.Conflict, ex.Message);
         }
+    }
+
+    private ProcessInspectionResult HandleProcessInspect(IpcRequest request)
+    {
+        bool start = false;
+        if (request.Payload != null && request.Payload.Value.ValueKind == JsonValueKind.Object)
+        {
+            var payload = RequirePayload<ProcessInspectPayload>(request);
+            start = payload.Start;
+        }
+        return _core.Processes.GetOrStart(start);
     }
 
     private object HandleQuarantine(IpcRequest request, bool restore)
@@ -433,6 +447,8 @@ public sealed class IpcServer
                     break;
                 case "bootScanEnabled": settings.BootScanEnabled = RequireBool(pair.Key, pair.Value); break;
                 case "agentTunnelEnabled": settings.AgentTunnelEnabled = RequireBool(pair.Key, pair.Value); break;
+                case "fullScanIncludeRemovable": settings.FullScanIncludeRemovable = RequireBool(pair.Key, pair.Value); break;
+                case "scanLowPriority": settings.ScanLowPriority = RequireBool(pair.Key, pair.Value); break;
                 case "agentTunnelHostname":
                     {
                         string v = RequireString(pair.Key, pair.Value).Trim();
