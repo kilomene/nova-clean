@@ -328,6 +328,29 @@ public sealed class ScanManager
                     dto.FilesDiscovered += outcome.FilesDiscovered;
                     dto.DirectoriesInaccessible += outcome.DirsInaccessible;
                 }
+
+                // Progressive enumeration progress: on a multi-volume full
+                // scan, enumerating one volume can take minutes — publish
+                // the running totals after each root instead of leaving
+                // FilesTotal at 0 until the last volume finishes.
+                long totalSoFar = scanList.Count;
+                long dirsInaccSoFar = dirsInaccessible;
+                long dirsDiscSoFar = dirsDiscovered;
+                long dirsScanSoFar = dirsScanned;
+                long filesDiscSoFar = filesDiscovered;
+                SetStatus(delegate (ScanStatusResult s)
+                {
+                    s.FilesTotal = totalSoFar;
+                    s.DirectoriesInaccessible = (int)Math.Min(dirsInaccSoFar, int.MaxValue);
+                    s.Message = "Enumerating " + roots[i] + " — " + totalSoFar + " file(s) discovered so far.";
+                    if (s.Coverage != null && resumeFrom == null)
+                    {
+                        s.Coverage.DirectoriesDiscovered = dirsDiscSoFar;
+                        s.Coverage.DirectoriesScanned = dirsScanSoFar;
+                        s.Coverage.DirectoriesInaccessible = dirsInaccSoFar;
+                        s.Coverage.FilesDiscovered = filesDiscSoFar;
+                    }
+                });
             }
 
             if (resumeFrom == null)
@@ -355,6 +378,7 @@ public sealed class ScanManager
                 s.FilesTotal = scanList.Count;
                 s.DirectoriesInaccessible = (int)Math.Min(dirsInaccessibleTotal, int.MaxValue);
                 s.Coverage = coverage;
+                s.Message = "Scan running.";
             });
 
             // ---- Per-file scanning ----
