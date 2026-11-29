@@ -308,6 +308,25 @@ public sealed class AgentGate
     public Func<DateTimeOffset> UtcNowProvider { get; set; } = static () => DateTimeOffset.UtcNow;
 
     /// <summary>
+    /// Phase 5: identity re-verification for the remediation action types
+    /// (stop-process, remove-persistence, restore-setting, remove-task-file,
+    /// remove-startup-file, boot-pending). The gate cannot read the platform
+    /// itself, so ServiceCore wires this to the remediation service: given
+    /// an action, return null when the target is still EXACTLY what the
+    /// owner approved (or is already gone, which the executor records), or
+    /// an error string when it changed — any error refuses the WHOLE
+    /// execution and invalidates the plan, exactly like a file-hash
+    /// mismatch. When the hook is not wired, Phase 5 action types are
+    /// refused (fail closed): an unverifiable approval is not an approval.
+    /// </summary>
+    public Func<PlanAction, string?>? IdentityRecheck { get; set; }
+
+    /// <summary>The action types whose identity this gate re-verifies through <see cref="IdentityRecheck"/>.</summary>
+    internal static bool IsRemediationAction(string type) =>
+        type is "stop-process" or "remove-persistence" or "restore-setting"
+            or "remove-task-file" or "remove-startup-file" or "boot-pending";
+
+    /// <summary>
     /// The audit log whose health this gate reports (P1-029). ServiceCore
     /// wires this to the same AgentAuditLog the API writes to; until wired,
     /// the gate reports healthy (no writes have been attempted through it).
@@ -340,6 +359,17 @@ public sealed class AgentGate
         public string Impact = "";
         /// <summary>Plain-language recovery note shown to the owner before approval.</summary>
         public string Recovery = "";
+        /// <summary>Phase 5: persistence entry id for remove-persistence / boot-pending actions.</summary>
+        public string EntryId = "";
+        /// <summary>Phase 5: setting key for restore-setting actions.</summary>
+        public string SettingKey = "";
+        /// <summary>Phase 5: the clean value a restore-setting action will write.</summary>
+        public string? CleanValue;
+        /// <summary>Phase 5: SHA-256 (hex) binding the action to the exact target
+        /// state approved (persistence entry identity, setting's tampered value,
+        /// or file content for offline task/startup files). Re-verified at
+        /// execution through <see cref="AgentGate.IdentityRecheck"/>.</summary>
+        public string? TargetHash;
     }
 
     public sealed class PlanSnapshot
@@ -434,6 +464,19 @@ public sealed class AgentGate
         return StorePlanLocked(summary, new List<PlanAction> { action });
     }
 
+    /// <summary>
+    /// Phase 5: stores a fully-built plan (remediation plans are assembled
+    /// by the remediation service from the ENGINE's trace map + plan, with
+    /// every action's identity fields already bound). Same rules as every
+    /// other plan: starts unconsented, expires in 15 minutes, one consent
+    /// covers exactly this plan, execution consumes it.
+    /// </summary>
+    public PlanSnapshot ProposeCustom(string summary, List<PlanAction> actions)
+    {
+        if (actions == null) throw new ArgumentNullException(nameof(actions));
+        return StorePlanLocked(summary, actions);
+    }
+
     private PlanSnapshot StorePlanLocked(string summary, List<PlanAction> actions)
     {
         lock (_lock)
@@ -518,6 +561,27 @@ public sealed class AgentGate
                 {
                     error = "File changed since approval (SHA-256 mismatch): " + action.Path +
                             ". Execution refused and plan invalidated.";
+                    ClearLocked();
+                    return false;
+                }
+            }
+
+            // Phase 5: remediation actions are re-verified through the
+            // platform hook (persistence entries, settings, offline files).
+            // Fail closed when no hook is wired.
+            foreach (var action in _actions)
+            {
+                if (!IsRemediationAction(action.Type)) continue;
+                if (IdentityRecheck == null)
+                {
+                    error = "Plan contains a '" + action.Type + "' action but no identity re-verification is wired. Execution refused and plan invalidated.";
+                    ClearLocked();
+                    return false;
+                }
+                string? problem = IdentityRecheck(action);
+                if (problem != null)
+                {
+                    error = problem + " Execution refused and plan invalidated.";
                     ClearLocked();
                     return false;
                 }
