@@ -183,35 +183,42 @@ public sealed class TunnelSupervisor
     /// <summary>Reconciles the process with the owner's settings. Safe to call on every settings change.</summary>
     public void Reconcile(bool accessEnabled, bool tunnelEnabled, bool killSwitchEngaged, string hostname)
     {
+        Process? toStop = null;
         lock (_lock)
         {
             _wanted = accessEnabled && tunnelEnabled && !killSwitchEngaged;
             _hostname = hostname;
             if (!_wanted)
             {
-                StopLocked("stopped",
+                toStop = StopLocked("stopped",
                     killSwitchEngaged ? "Kill switch engaged — tunnel stopped."
                     : tunnelEnabled ? "Agent Access is off — tunnel stopped."
                     : "Tunnel is disabled in settings.");
-                return;
             }
-            if (_process is { HasExited: false }) return; // already running; keep its honest state
-
-            string? binary = FindCloudflared();
-            if (binary == null)
+            else if (_process is { HasExited: false })
             {
-                _state = "not-configured";
-                _detail = "cloudflared is not installed at " + CloudflaredPath + ". It ships as an optional component of the NOVA Clean installer (build-time pinned and hash-verified — never downloaded at runtime); re-run the installer with the Cloudflare Tunnel component selected, or place a verified copy there with its cloudflared.sha256 verification manifest, place the tunnel config in the service data folder, then toggle the tunnel off and on.";
-                return;
+                // already running; keep its honest state
             }
-            if (!File.Exists(ConfigPath))
+            else
             {
-                _state = "not-configured";
-                _detail = "No tunnel config found at " + ConfigPath + ". The owner creates it at install time (cloudflared tunnel create + ingress for " + hostname + " -> http://127.0.0.1:" + AgentApiServer.Port + "). NOVA Clean never creates Cloudflare resources.";
-                return;
+                string? binary = FindCloudflared();
+                if (binary == null)
+                {
+                    _state = "not-configured";
+                    _detail = "cloudflared is not installed at " + CloudflaredPath + ". It ships as an optional component of the NOVA Clean installer (build-time pinned and hash-verified — never downloaded at runtime); re-run the installer with the Cloudflare Tunnel component selected, or place a verified copy there with its cloudflared.sha256 verification manifest, place the tunnel config in the service data folder, then toggle the tunnel off and on.";
+                }
+                else if (!File.Exists(ConfigPath))
+                {
+                    _state = "not-configured";
+                    _detail = "No tunnel config found at " + ConfigPath + ". The owner creates it at install time (cloudflared tunnel create + ingress for " + hostname + " -> http://127.0.0.1:" + AgentApiServer.Port + "). NOVA Clean never creates Cloudflare resources.";
+                }
+                else
+                {
+                    StartLocked(binary, hostname);
+                }
             }
-            StartLocked(binary, hostname);
         }
+        KillAndDispose(toStop); // OUTSIDE _lock — see StopLocked for the deadlock this avoids.
     }
 
     private void StartLocked(string binary, string hostname)
@@ -355,21 +362,59 @@ public sealed class TunnelSupervisor
 
     public void Stop()
     {
-        lock (_lock) { StopLocked("stopped", "Tunnel supervisor stopped (service shutdown)."); }
+        Process? toStop;
+        lock (_lock) { toStop = StopLocked("stopped", "Tunnel supervisor stopped (service shutdown)."); }
+        KillAndDispose(toStop); // OUTSIDE _lock — see StopLocked.
     }
 
-    private void StopLocked(string state, string detail)
+    /// <summary>
+    /// Bookkeeping half of a stop, called with _lock held: disarm the
+    /// restart timer, detach the exit handler, publish the stopped state
+    /// and hand the captured process to the caller, which MUST kill and
+    /// dispose it via <see cref="KillAndDispose"/> AFTER releasing _lock.
+    ///
+    /// Why the split (v0.7.0 gate finding, attempt 3): the old StopLocked
+    /// killed and disposed the process while holding _lock. Disposing a
+    /// Process waits for its async output readers and exit machinery to
+    /// drain; the exit handler (OnProcessExited) and the output handler
+    /// both need _lock. When an owner toggled the tunnel off with
+    /// cloudflared freshly started and streaming output, the settings.set
+    /// dispatch thread held _lock inside Dispose while the exit handler
+    /// waited for _lock — a circular wait that froze the supervisor AND,
+    /// because IPC dispatch is serialized, every later IPC request (each
+    /// dying at the client's 13 s window). The gate's Phase 6 exercise
+    /// caught it: the stop never returned, the tamper phase never
+    /// reached the service. Detaching the handler and setting the state
+    /// BEFORE the kill, then killing/disposing with no lock held, removes
+    /// every edge of that cycle.
+    /// </summary>
+    private Process? StopLocked(string state, string detail)
     {
         _restartTimer?.Dispose();
         _restartTimer = null;
-        try
-        {
-            if (_process is { HasExited: false }) _process.Kill(entireProcessTree: true);
-        }
-        catch (Exception) { }
-        try { _process?.Dispose(); } catch (Exception) { }
+        var proc = _process;
         _process = null;
+        if (proc != null)
+        {
+            // The exit is intentional from here on: no handler re-entry,
+            // and if the handler is already queued it returns at once on
+            // the stopped state published below.
+            try { proc.Exited -= OnProcessExited; } catch (Exception) { }
+        }
         _state = state;
         _detail = detail;
+        return proc;
+    }
+
+    /// <summary>Kill + dispose a captured cloudflared process. Never called with _lock held.</summary>
+    private static void KillAndDispose(Process? proc)
+    {
+        if (proc == null) return;
+        try
+        {
+            if (!proc.HasExited) proc.Kill(entireProcessTree: true);
+        }
+        catch (Exception) { }
+        try { proc.Dispose(); } catch (Exception) { }
     }
 }
