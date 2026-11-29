@@ -85,6 +85,12 @@ public sealed class SelfProtection
             ("desktop-executable", Path.Combine(parent, "NovaClean.exe")),
             ("desktop-assembly", Path.Combine(parent, "NovaClean.dll")),
             ("definitions-package", Path.Combine(_dataDir, "definitions", "defs.db")),
+            // Phase 5: the recovery environment's components are verified
+            // like every other product file (and additionally against the
+            // build-generated recovery-manifest.txt by the recovery CLI's
+            // verify-components command).
+            ("recovery-executable", Path.Combine(parent, "recovery", "NovaClean.Recovery.exe")),
+            ("recovery-manifest", Path.Combine(parent, "recovery", "recovery-manifest.txt")),
         };
         return files;
     }
