@@ -7,6 +7,15 @@ namespace NovaClean.Service;
 /// progress state for scan.status polls, and the scheduled-scan timer.
 /// When the engine binary is absent a scan ends in the honest
 /// "engine-unavailable" state with zero files scanned — never a fake result.
+///
+/// Scan honesty (P1-010): coverage is accounted, never overstated. Files the
+/// engine errored/timed out on, directories that could not be walked, files
+/// excluded by the owner, and files only partially scanned are each counted
+/// separately and are NEVER counted in FilesScanned. The terminal state is
+/// "completed" ONLY when every counter of incomplete coverage is zero —
+/// detections alone do NOT downgrade it (a fully-covered scan that found
+/// threats completed). Otherwise the terminal state is
+/// "completed-with-errors" and the completion message carries the counts.
 /// </summary>
 public sealed class ScanManager
 {
@@ -25,6 +34,16 @@ public sealed class ScanManager
         _log = log;
         _quarantine = quarantine;
         _state = state;
+    }
+
+    /// <summary>
+    /// Test seam (P1-009): allows a test to substitute a fake EngineBridge
+    /// (EngineBridge.ScanFile is virtual). Production code uses the primary
+    /// constructor with a real bridge.
+    /// </summary>
+    internal ScanManager(EventLog log, QuarantineStore quarantine, StateStore state, EngineBridge? engine = null)
+        : this(engine ?? new EngineBridge(Path.GetTempPath()), log, quarantine, state)
+    {
     }
 
     public ScanStatusResult Status
@@ -71,12 +90,9 @@ public sealed class ScanManager
         switch (mode)
         {
             case "quick":
-                return new[]
-                {
-                    Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
-                    Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-                    Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + Path.DirectorySeparatorChar + "Downloads"
-                }.Where(p => !string.IsNullOrWhiteSpace(p) && Directory.Exists(p)).ToArray();
+                // Real user profiles' high-risk folders (P1-003) — NOT the
+                // service process's own (LocalSystem) special folders.
+                return UserProfiles.QuickScanRoots();
             case "full":
                 return DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType == DriveType.Fixed)
                     .Select(d => d.RootDirectory.FullName).ToArray();
@@ -98,6 +114,10 @@ public sealed class ScanManager
     {
         var detections = new List<DetectionDto>();
         long scanned = 0;
+        long filesErrored = 0;
+        long filesExcluded = 0;
+        long filesPartiallyScanned = 0;
+        int directoriesInaccessible = 0;
         try
         {
             if (!_engine.Available)
@@ -119,20 +139,55 @@ public sealed class ScanManager
             {
                 if (ct.IsCancellationRequested) break;
                 if (File.Exists(root)) { files.Add(root); continue; }
-                CollectFiles(root, files, ct);
+                directoriesInaccessible += CollectFiles(root, files, ct);
             }
-            SetStatus(delegate (ScanStatusResult s) { s.FilesTotal = files.Count; });
+            int inaccessibleSnapshot = directoriesInaccessible;
+            SetStatus(delegate (ScanStatusResult s)
+            {
+                s.FilesTotal = files.Count;
+                s.DirectoriesInaccessible = inaccessibleSnapshot;
+            });
 
             var exclusions = _state.GetSettings().Exclusions;
             foreach (string file in files)
             {
                 if (ct.IsCancellationRequested) break;
-                if (IsExcluded(file, exclusions)) { scanned++; continue; }
+                if (IsExcluded(file, exclusions))
+                {
+                    // Excluded files are NOT scanned and must not be counted
+                    // as scanned (P1-010) — they have their own counter.
+                    filesExcluded++;
+                    long excludedSnapshot = filesExcluded;
+                    SetStatus(delegate (ScanStatusResult s) { s.FilesExcluded = (int)excludedSnapshot; });
+                    continue;
+                }
                 SetStatus(delegate (ScanStatusResult s) { s.CurrentPath = file; });
                 try
                 {
-                    var verdict = _engine.ScanFile(file);
-                    if (verdict.Verdict == "malicious" || verdict.Verdict == "suspicious")
+                    // The scan cancellation token is threaded into the bridge
+                    // so cancelling kills the in-flight engine process (P1-009).
+                    var verdict = _engine.ScanFile(file, ct);
+                    if (verdict.Verdict == "timeout" || verdict.Verdict == "error")
+                    {
+                        filesErrored++;
+                        _log.Append("scan", "Engine " + verdict.Verdict + " on file: " + verdict.Detail, file);
+                    }
+                    else if (verdict.Verdict == "cancelled")
+                    {
+                        // Cancellation landed mid-file: the file was not
+                        // scanned and is not counted anywhere; the terminal
+                        // state will be "cancelled".
+                        _log.Append("scan", "Engine call cancelled on file.", file);
+                        break;
+                    }
+                    else if (verdict.Verdict == "partial")
+                    {
+                        // Partially scanned is never counted as clean
+                        // (P1-010/P1-022): its own counter, and the file is
+                        // not added to FilesScanned.
+                        filesPartiallyScanned++;
+                    }
+                    else if (verdict.Verdict == "malicious" || verdict.Verdict == "suspicious")
                     {
                         var d = new DetectionDto
                         {
@@ -140,33 +195,66 @@ public sealed class ScanManager
                             Path = file,
                             Severity = verdict.Severity.Length > 0 ? verdict.Severity : "high",
                             Detail = verdict.Detail,
-                            DetectedAtUtc = DateTimeOffset.UtcNow
+                            DetectedAtUtc = DateTimeOffset.UtcNow,
+                            // Hash the detected file at detection time
+                            // (streaming — never a whole-file load).
+                            Sha256 = TryHashFile(file),
+                            Confidence = verdict.Score
                         };
                         detections.Add(d);
                         _log.Append("detection", d.Name + " detected.", file);
+                        scanned++;
+                    }
+                    else
+                    {
+                        // clean (and any other definitive verdict)
+                        scanned++;
                     }
                 }
                 catch (Exception ex)
                 {
+                    filesErrored++;
                     _log.Append("scan", "Engine error on file: " + ex.Message, file);
                 }
-                scanned++;
                 long done = scanned;
-                SetStatus(delegate (ScanStatusResult s) { s.FilesScanned = done; });
+                long erroredSnapshot = filesErrored;
+                long partialSnapshot = filesPartiallyScanned;
+                SetStatus(delegate (ScanStatusResult s)
+                {
+                    s.FilesScanned = done;
+                    s.FilesErrored = (int)erroredSnapshot;
+                    s.FilesPartiallyScanned = (int)partialSnapshot;
+                });
             }
 
             bool cancelled = ct.IsCancellationRequested;
+            // Terminal-state rule (P1-010 + smoke-gate constraint): plain
+            // "completed" ONLY when coverage was complete — no errored
+            // files, no inaccessible directories, no partial files.
+            // DETECTIONS DO NOT downgrade the state: a fully-covered scan
+            // that found threats still completed.
+            bool fullCoverage = filesErrored == 0 && directoriesInaccessible == 0 && filesPartiallyScanned == 0;
+            string terminalState = cancelled ? "cancelled" : (fullCoverage ? "completed" : "completed-with-errors");
+            string counts = scanned + " scanned, " + detections.Count + " detection(s), " +
+                filesErrored + " errored, " + directoriesInaccessible + " inaccessible director(ies), " +
+                filesExcluded + " excluded, " + filesPartiallyScanned + " partially scanned";
             SetStatus(delegate (ScanStatusResult s)
             {
-                s.State = cancelled ? "cancelled" : "completed";
+                s.State = terminalState;
                 s.FinishedAtUtc = DateTimeOffset.UtcNow;
                 s.CurrentPath = "";
                 s.Detections = detections.ToArray();
-                s.Message = cancelled ? "Scan cancelled by request." :
-                    "Scan completed. " + detections.Count + " detection(s).";
+                s.FilesScanned = scanned;
+                s.FilesErrored = (int)filesErrored;
+                s.DirectoriesInaccessible = directoriesInaccessible;
+                s.FilesExcluded = (int)filesExcluded;
+                s.FilesPartiallyScanned = (int)filesPartiallyScanned;
+                s.Message = cancelled ? "Scan cancelled by request. " + counts + "." :
+                    (fullCoverage
+                        ? "Scan completed. " + detections.Count + " detection(s). " + counts + "."
+                        : "Scan completed with errors. " + counts + ".");
             });
-            _log.Append("scan", "Scan " + (cancelled ? "cancelled" : "completed") + " (" + mode + "): " +
-                scanned + " file(s), " + detections.Count + " detection(s).");
+            _log.Append("scan", "Scan " + terminalState + " (" + mode + "): " + counts + ".");
         }
         catch (Exception ex)
         {
@@ -180,23 +268,46 @@ public sealed class ScanManager
         }
     }
 
-    private static void CollectFiles(string root, List<string> files, CancellationToken ct)
+    private static string? TryHashFile(string file)
     {
-        // Bounded iterative walk: unreadable directories are skipped, never fatal.
+        try { return QuarantineStore.HashFileStreaming(file); }
+        catch (Exception) { return null; }
+    }
+
+    /// <summary>
+    /// Bounded iterative walk. Returns the number of directories that could
+    /// not be walked: UnauthorizedAccessException is counted and logged as
+    /// an inaccessible directory; any other exception is counted as an
+    /// inaccessible-with-error directory and logged — never silently
+    /// swallowed (P1-010).
+    /// </summary>
+    private int CollectFiles(string root, List<string> files, CancellationToken ct)
+    {
+        int inaccessible = 0;
         var stack = new Stack<string>();
         stack.Push(root);
         while (stack.Count > 0)
         {
-            if (ct.IsCancellationRequested) return;
+            if (ct.IsCancellationRequested) return inaccessible;
             string dir = stack.Pop();
             try
             {
                 foreach (string f in Directory.EnumerateFiles(dir)) files.Add(f);
                 foreach (string d in Directory.EnumerateDirectories(dir)) stack.Push(d);
             }
-            catch (Exception) { /* access denied etc. — skip this subtree */ }
-            if (files.Count > 500000) return; // hard bound for one scan
+            catch (UnauthorizedAccessException)
+            {
+                inaccessible++;
+                _log.Append("scan", "Directory inaccessible (access denied); subtree skipped.", dir);
+            }
+            catch (Exception ex)
+            {
+                inaccessible++;
+                _log.Append("scan", "Directory inaccessible (" + ex.GetType().Name + ": " + ex.Message + "); subtree skipped.", dir);
+            }
+            if (files.Count > 500000) return inaccessible; // hard bound for one scan
         }
+        return inaccessible;
     }
 
     internal static bool IsExcluded(string path, string[] exclusions)
@@ -219,7 +330,9 @@ public sealed class ScanManager
     {
         State = s.State, Mode = s.Mode, FilesScanned = s.FilesScanned, FilesTotal = s.FilesTotal,
         CurrentPath = s.CurrentPath, StartedAtUtc = s.StartedAtUtc, FinishedAtUtc = s.FinishedAtUtc,
-        Message = s.Message, Detections = s.Detections
+        Message = s.Message, Detections = s.Detections,
+        FilesErrored = s.FilesErrored, DirectoriesInaccessible = s.DirectoriesInaccessible,
+        FilesExcluded = s.FilesExcluded, FilesPartiallyScanned = s.FilesPartiallyScanned
     };
 
     // ---- Scheduled scan: checked once a minute; fires a quick scan at the
