@@ -1,0 +1,17 @@
+23:50:52.707 run started
+23:50:52.790 health ok: state=running engine=True
+23:50:53.117 window shown
+23:50:54.626 screen done: Dashboard
+23:50:55.390 screen done: ScanCenter
+23:50:55.398 scan started
+23:50:55.807 mid-scan wait done: midScan=True
+23:50:57.167 scan poll done: state=completed
+23:50:57.167 scan-running screen done
+23:50:57.925 screen done: Threats
+23:50:57.930 quarantine poll done: present=True
+23:50:58.685 screen done: Quarantine
+23:50:59.446 screen done: Protection
+23:51:00.204 screen done: Updates
+23:51:00.991 screen done: Settings
+23:51:01.762 screen done: AgentAccess
+23:51:01.762 all screens captured
