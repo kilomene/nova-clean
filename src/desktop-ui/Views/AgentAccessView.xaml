@@ -34,6 +34,33 @@
           <TextBlock Text="Approval gate" Style="{StaticResource Nova.Text.Heading}"/>
           <TextBlock Text="{Binding GateState}" Style="{StaticResource Nova.Text.Body}" Margin="0,10,0,0"/>
           <TextBlock Text="{Binding PendingPlanSummary}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,6,0,0"/>
+          <TextBlock Text="{Binding PendingPlanExpiryText}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,6,0,0"
+                     Visibility="{Binding HasPendingPlan, Converter={StaticResource BoolToVis}}"/>
+          <ItemsControl ItemsSource="{Binding PendingPlanActions}" Margin="0,10,0,0"
+                        Visibility="{Binding HasPendingPlan, Converter={StaticResource BoolToVis}}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border Style="{StaticResource Nova.Card}" Margin="0,0,0,8">
+                  <StackPanel>
+                    <TextBlock Text="{Binding Type}" Style="{StaticResource Nova.Text.Heading}"/>
+                    <TextBlock Text="{Binding PathDisplay}" Style="{StaticResource Nova.Text.Mono}" Margin="0,6,0,0"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                      <TextBlock Text="SHA-256: " Style="{StaticResource Nova.Text.Caption}"/>
+                      <TextBlock Text="{Binding Sha256Short}" Style="{StaticResource Nova.Text.Mono}" ToolTip="{Binding Sha256}"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                      <TextBlock Text="Detection: " Style="{StaticResource Nova.Text.Caption}"/>
+                      <TextBlock Text="{Binding DetectionName}" Style="{StaticResource Nova.Text.BodySecondary}"/>
+                      <TextBlock Text="  ·  Confidence: " Style="{StaticResource Nova.Text.Caption}"/>
+                      <TextBlock Text="{Binding ConfidenceText}" Style="{StaticResource Nova.Text.BodySecondary}"/>
+                    </StackPanel>
+                    <TextBlock Text="{Binding Impact, StringFormat=Impact: {0}}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,4,0,0"/>
+                    <TextBlock Text="{Binding Recovery, StringFormat=Recovery: {0}}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,4,0,0"/>
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
           <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
             <Button Content="Approve plan (once)" Style="{StaticResource Nova.Button.Primary}" Command="{Binding ApproveCommand}" Margin="0,0,8,0"/>
             <Button Content="Revoke consent" Style="{StaticResource Nova.Button.Secondary}" Command="{Binding RevokeCommand}"/>
