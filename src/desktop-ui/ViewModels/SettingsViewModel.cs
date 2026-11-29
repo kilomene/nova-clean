@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using NovaClean.Ipc;
 
 namespace NovaClean.Desktop.ViewModels;
 
@@ -114,33 +115,63 @@ public sealed class SettingsViewModel : ViewModelBase
 
     public override async Task LoadAsync()
     {
-        _loading = true;
         await TryServiceAsync(async delegate
         {
             var s = await Client.GetSettingsAsync();
-            RealTimeProtection = s.RealTimeProtection;
-            ScheduledScanEnabled = s.ScheduledScanEnabled;
-            ScheduledScanTime = s.ScheduledScanTime;
-            CloudReputation = s.CloudReputation;
-            BootScanEnabled = s.BootScanEnabled;
-            FullScanIncludeRemovable = s.FullScanIncludeRemovable;
-            ScanLowPriority = s.ScanLowPriority;
-            UsbScanOnConnect = s.UsbScanOnConnect;
-            RansomwareGuardEnabled = s.RansomwareGuardEnabled;
-            ProcessWatchEnabled = s.ProcessWatchEnabled;
-            Exclusions.Clear();
-            foreach (string e in s.Exclusions) Exclusions.Add(e);
+            ApplyConfirmed(s);
         });
+    }
+
+    /// <summary>The one apply path: the screen shows exactly the
+    /// SettingsDto the service holds — fetched on load, or returned as
+    /// the confirmation of a save. Nothing else may set these values.</summary>
+    private void ApplyConfirmed(SettingsDto s)
+    {
+        _loading = true;
+        RealTimeProtection = s.RealTimeProtection;
+        ScheduledScanEnabled = s.ScheduledScanEnabled;
+        ScheduledScanTime = s.ScheduledScanTime;
+        CloudReputation = s.CloudReputation;
+        BootScanEnabled = s.BootScanEnabled;
+        FullScanIncludeRemovable = s.FullScanIncludeRemovable;
+        ScanLowPriority = s.ScanLowPriority;
+        UsbScanOnConnect = s.UsbScanOnConnect;
+        RansomwareGuardEnabled = s.RansomwareGuardEnabled;
+        ProcessWatchEnabled = s.ProcessWatchEnabled;
+        Exclusions.Clear();
+        foreach (string e in s.Exclusions) Exclusions.Add(e);
         _loading = false;
+    }
+
+    /// <summary>
+    /// v0.9.1: a settings save is CONFIRMED or it is reported as failed —
+    /// never silently displayed as saved. The save goes through the
+    /// serialized confirmed-save helper; the service's returned
+    /// SettingsDto is applied to the screen (so what is shown is what
+    /// the service holds, including any value the service kept), and on
+    /// failure the screen reloads the service's actual settings, which
+    /// reverts the toggle, and says plainly that the save did not land.
+    /// </summary>
+    private async Task SaveAndConfirmAsync(Action<SettingsChangeBuilder> build, string description)
+    {
+        try
+        {
+            var confirmed = await SaveSettingsConfirmedAsync(build);
+            ApplyConfirmed(confirmed);
+            ServiceState = "Online";
+            StatusMessage = "Saved and confirmed by the service: " + description + ".";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = "Could NOT save " + description + " — " + ex.Message +
+                " The screen now shows the values the service actually has.";
+            await LoadAsync();
+        }
     }
 
     private async Task SaveBoolAsync(string key, bool value)
     {
-        await TryServiceAsync(async delegate
-        {
-            await Client.SetSettingsAsync(b => b.Set(key, value));
-            StatusMessage = "Setting saved: " + key + " = " + value + ".";
-        });
+        await SaveAndConfirmAsync(b => b.Set(key, value), key + " = " + value);
     }
 
     private async Task SaveTimeAsync(string value)
@@ -148,22 +179,15 @@ public sealed class SettingsViewModel : ViewModelBase
         if (value.Length != 5 || !TimeSpan.TryParse(value, out _))
         {
             StatusMessage = "Scheduled scan time must be HH:mm (24-hour), e.g. 02:00.";
+            await LoadAsync(); // revert the invalid text to the confirmed value
             return;
         }
-        await TryServiceAsync(async delegate
-        {
-            await Client.SetSettingsAsync(b => b.Set("scheduledScanTime", value));
-            StatusMessage = "Scheduled scan time saved: " + value + ".";
-        });
+        await SaveAndConfirmAsync(b => b.Set("scheduledScanTime", value), "scheduledScanTime = " + value);
     }
 
     private async Task SaveExclusionsAsync()
     {
         string[] snapshot = Exclusions.ToArray();
-        await TryServiceAsync(async delegate
-        {
-            await Client.SetSettingsAsync(b => b.Set("exclusions", snapshot));
-            StatusMessage = "Exclusions saved (" + snapshot.Length + ").";
-        });
+        await SaveAndConfirmAsync(b => b.Set("exclusions", snapshot), "exclusions (" + snapshot.Length + ")");
     }
 }
