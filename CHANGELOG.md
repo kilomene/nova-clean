@@ -2,6 +2,54 @@
 
 All notable changes to NOVA Clean are documented here.
 
+## [0.9.1] — Owner-PC fix: data-dir ACL verification vs CREATOR OWNER materialization
+
+- **The bug (found on the owner's own PC, from the installed service's
+  startup log).** Agent Access never worked on the owner's Dell: the
+  service ran degraded at every start because the P1-002 data-directory
+  ACL policy check failed on the `logs` directory with "unexpected
+  Allow ACE" for the owner's own account SID. Fail-secure did its job —
+  local IPC and scanning continued — but the Agent API listener and the
+  tunnel were never started.
+- **Root cause.** The logs policy grants CREATOR OWNER FullControl so
+  the interactive user owns and can read back the log files the UI
+  writes there. On a real owner install the data directories are owned
+  by the owner (the elevated installer ran as his admin account), and
+  Windows materializes that CREATOR OWNER entry in the logs directory's
+  own DACL as the owner's SID. Verification did not know that
+  materialized form, rejected the owner's ACE as unexpected, and repair
+  could never converge (re-applying the same policy DACL materializes
+  the same way). Every CI gate run installs as SYSTEM, where CREATOR
+  OWNER materializes as the SYSTEM SID — an ACE the policy already
+  allows — so the gate could not see the bug.
+- **Fix (`DataDirSecurity`).** For the logs directory only, an Allow
+  FullControl ACE held by the directory's current owner is accepted as
+  the materialized CREATOR OWNER entry and counts toward that
+  requirement. Nothing else was loosened: any other extra Allow ACE
+  still fails, inheritance must still be disabled, SYSTEM and
+  Administrators FullControl are still required, the Authenticated
+  Users write-only rule is unchanged, and the policy DACL itself is
+  unchanged, so SYSTEM-owned installs behave exactly as before.
+- **Regression coverage.** New unit tests pin the materialized shape
+  (owner-SID FullControl ACE compliant for logs, in place of and
+  alongside CREATOR OWNER; the same ACE on a non-logs directory still
+  fails; an unrelated extra ACE on logs still fails; a weaker owner ACE
+  does not count). The release gate reproduces the owner-install
+  context in a new SMOKE 5.5/6 section: ownership of the installed data
+  tree is moved to the gate's interactive admin user, the service is
+  restarted, and the section asserts no ACL policy failure in the
+  startup log, no degraded health, and a passing Phase 7 scripted agent
+  session (via the test-only driver's new `--agent-session-only`
+  mode). The section was proven against the v0.9.0 code first, where
+  it failed at exactly that assertion.
+- **Secondary (same owner-PC evidence).** The owner's service took
+  about 151 seconds to start, so Start-Service reported failure while
+  the process later came up. The SCM host now heartbeats START_PENDING
+  with an incrementing checkpoint during initialization, so a slow
+  start is reported as still starting instead of failed.
+- Classification stays **Alpha / unsigned**, as qualified in Phase 8.
+  See `PHASE-8-ADDENDUM-V091.md` in the specs folder.
+
 ## [0.9.0] — Phase 8 — final integration & release qualification
 
 - **Qualification verdict: ALPHA.** The Phase 8 qualification report
