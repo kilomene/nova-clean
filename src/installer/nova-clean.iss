@@ -45,7 +45,7 @@
 ; KEPT by default; removal is offered as an explicit owner choice (see [Code]).
 
 #define MyAppName "NOVA Clean"
-#define MyAppVersion "0.3.0"
+#define MyAppVersion "0.4.0"
 #define MyAppPublisher "Nova Inc"
 #define MyAppExeName "NovaClean.exe"
 #define MyServiceExeName "NovaCleanService.exe"
