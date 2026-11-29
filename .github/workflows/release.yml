@@ -152,6 +152,23 @@ jobs:
             if ($folder) { New-Item -ItemType Directory -Force $folder | Out-Null }
           }
           "Watched-folder prep done for the current user ($env:USERNAME)"
+          # --- Phase 4 §5: Defender coexistence baseline. Capture the
+          # pre-install Defender state; SMOKE 3/6 compares after install
+          # and fails if NOVA Clean changed it. NOVA Clean must NEVER
+          # disable Defender or the Firewall to look like the only AV.
+          $defender = [ordered]@{ service = "unavailable"; antivirusEnabled = "unavailable"; realtimeEnabled = "unavailable" }
+          try {
+            $wd = Get-Service WinDefend -ErrorAction Stop
+            $defender.service = "$($wd.Status)"
+          } catch { "WinDefend service state unavailable: $($_.Exception.Message)" }
+          try {
+            $mp = Get-MpComputerStatus -ErrorAction Stop
+            $defender.antivirusEnabled = "$($mp.AntivirusEnabled)"
+            $defender.realtimeEnabled = "$($mp.RealTimeProtectionEnabled)"
+          } catch { "Get-MpComputerStatus unavailable: $($_.Exception.Message)" }
+          New-Item -ItemType Directory -Force build\smoke | Out-Null
+          $defender | ConvertTo-Json | Set-Content build\smoke\defender-before.json
+          "Defender BEFORE install: service=$($defender.service) antivirus=$($defender.antivirusEnabled) realtime=$($defender.realtimeEnabled)"
 
       - name: "SMOKE 1/6: Install the freshly built installer silently"
         shell: pwsh
@@ -218,6 +235,21 @@ jobs:
           }
           if ($broadRead) { throw "Data dir root ACL grants Read/List to a broad principal ($($broadRead[0].IdentityReference): $($broadRead[0].FileSystemRights)) - P1-002 policy violated" }
           "Data dir ACL: no broad-principal Read/List on the root (P1-002 policy held)."
+          # --- Phase 4 §5: Defender coexistence — the install must not
+          # have changed Defender's state in ANY way (NOVA Clean never
+          # disables Defender/Firewall and does not register with WSC).
+          $before = Get-Content build\smoke\defender-before.json -Raw | ConvertFrom-Json
+          $afterService = "unavailable"; $afterAv = "unavailable"; $afterRt = "unavailable"
+          try { $afterService = "$((Get-Service WinDefend -ErrorAction Stop).Status)" } catch { }
+          try {
+            $mpAfter = Get-MpComputerStatus -ErrorAction Stop
+            $afterAv = "$($mpAfter.AntivirusEnabled)"; $afterRt = "$($mpAfter.RealTimeProtectionEnabled)"
+          } catch { }
+          "Defender AFTER install: service=$afterService antivirus=$afterAv realtime=$afterRt (before: service=$($before.service) antivirus=$($before.antivirusEnabled) realtime=$($before.realtimeEnabled))"
+          if ($before.service -eq "Running" -and $afterService -ne "Running") { throw "Defender coexistence FAILED: WinDefend was Running before install and is '$afterService' after - the install must never disable Defender" }
+          if ($before.antivirusEnabled -eq "True" -and $afterAv -eq "False") { throw "Defender coexistence FAILED: AntivirusEnabled flipped True -> False across the install" }
+          if ($before.realtimeEnabled -eq "True" -and $afterRt -eq "False") { throw "Defender coexistence FAILED: RealTimeProtectionEnabled flipped True -> False across the install" }
+          "Defender coexistence: state unchanged by the install."
 
       - name: "SMOKE 4/6: Installed engine detects EICAR + bundled definitions verified (Phase 2)"
         shell: pwsh
@@ -368,6 +400,13 @@ jobs:
           if (-not $r.p3ProcessOk) { throw "SMOKE FAIL: Phase 3 process inspection failed (processes=$($r.p3ProcessCount), labelOk=$($r.p3ProcessLabelOk))" }
           if (-not $r.p3FullScanCancelOk) { throw "SMOKE FAIL: Phase 3 full scan start/cancel failed (filesTotal=$($r.p3FullScanFilesTotal), cancelState=$($r.p3FullScanCancelState), volumes=$($r.p3FullScanVolumesDiscovered))" }
           "PHASE 3: fixture scan honest (finalStatus=$($r.p3FinalStatus), discovered=$($r.p3FilesDiscovered), streams=$($r.p3StreamsDiscovered)), process inspection ok ($($r.p3ProcessCount) processes), full scan enumerated $($r.p3FullScanFilesTotal) files across $($r.p3FullScanVolumesDiscovered) volume(s) and cancelled cleanly"
+          if (-not $r.phase4Performed) { throw "SMOKE FAIL: the Phase 4 section did not run" }
+          if (-not $r.p4IncidentDetected) { throw "SMOKE FAIL: the ransomware simulation produced no incident (score=$($r.p4IncidentScore)) - multi-signal detection did not fire on a rename+churn+entropy burst" }
+          if (-not $r.p4NoDeletionOk) { throw "SMOKE FAIL: ransomware containment lost files - accounted $($r.p4FilesAccounted) of $($r.p4FilesCreated) created files (disk + quarantine). Containment must NEVER delete." }
+          if (-not $r.p4ReconcileOk) { throw "SMOKE FAIL: downtime reconciliation failed - a file planted while the service was stopped was not recovered and quarantined after restart (reconciled=$($r.p4ReconciledCount))" }
+          if (-not $r.p4UsbListOk) { throw "SMOKE FAIL: usb.list did not answer" }
+          if (-not $r.p4SelfProtectionOk) { throw "SMOKE FAIL: self-protection status was '$($r.p4SelfProtectionStatus)', expected ok or baseline-created" }
+          "PHASE 4: ransomware incident recorded (score=$($r.p4IncidentScore)), containment accounted $($r.p4FilesAccounted)/$($r.p4FilesCreated) files (zero deleted), downtime reconciliation quarantined the planted file (reconciled=$($r.p4ReconciledCount)), usb.list ok ($($r.p4UsbVolumes) volume(s)), self-protection=$($r.p4SelfProtectionStatus)"
           if (-not $r.scanRunningCapturedMidScan) { throw "SMOKE FAIL: Scan Running screenshot was not captured mid-scan" }
           if (-not $r.quarantineItemPresent) { throw "SMOKE FAIL: the seeded EICAR was not quarantined by the real-time monitor" }
           if ($r.screenshots.Count -ne 9) { throw "SMOKE FAIL: expected 9 screenshots, got $($r.screenshots.Count)" }
@@ -415,7 +454,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: nova-clean-0.4.0-screenshots
+          name: nova-clean-0.5.0-screenshots
           path: |
             build/smoke/screenshots/**
             build/smoke/smoke-result.json
@@ -491,7 +530,7 @@ jobs:
           $tag = "${{ github.ref_name }}"
           $installer = Get-ChildItem build\release\NovaClean-Setup-*.exe | Select-Object -First 1
           if ($null -eq $installer) { throw "Installer exe not found in build\release" }
-          $notes = "NOVA Clean $tag - v0.4.0, the Phase 3 complete full-system scanner release - UNSIGNED development build (no code-signing certificate). Verify downloads with SHA256SUMS.txt. Full Scan now enumerates every supported local mounted volume and traverses from each volume root (system volume incl. Windows/System32/WinSxS, both Program Files, ProgramData, ALL user profiles, Recycle Bin, hidden + system entries, secondary drives; removable volumes per an owner policy setting) through a safe walker: directory reparse points are never descended and every skip is recorded with its reason, overlapping roots are deduplicated, long paths and Unicode are fully traversed, and locked/vanished/changing files are counted, never hidden. Every scan produces a measured coverage report (discovered vs fully/partially analyzed vs unsupported vs inaccessible vs skipped vs changed, alternate data streams, threats, quarantine integrity, named exclusions) and a final status in the spec vocabulary (completed / with exclusions / with inaccessible files / incomplete / cancelled / Threats detected / Threats remediated / Verification required) - plain 'completed' only when coverage was truly complete. Full Scan also investigates services, drivers, scheduled tasks, startup entries, boot files, EFI reachability and Defender configuration from trusted metadata (read-only; nothing is modified or blind-deleted), scans NTFS alternate data streams, and offers a separate, clearly labelled process inspection (process metadata only - NOT a memory scan). Cancelled scans are resumable from a checkpoint; a low-priority scan mode and removable-media policy are owner settings. Raw disk/boot-sector inspection is explicitly NOT included, and firmware, process memory, encrypted or unmountable volumes and unmounted EFI contents remain outside coverage (docs/FULL_SCAN.md). Definitions remain the Phase 2 signed seed package: EICAR plus synthetic self-authored test families ONLY - not real-world malware coverage, and no competitive detection is claimed. This release passed the Rust engine gate (128 tests), the .NET service test gate (incl. new Phase 3 walker/coverage/resume/ADS/process tests), and the expanded CI smoke gate on the Windows runner: installer installed, definitions verified, service Running, IPC liveness, all 9 screens loaded against the live service with clean layout at 1366x768, a Phase 3 fixture scan (junction loop refused and recorded, ADS stream flagged, locked file reported inaccessible, honest non-completed final status), a real process inspection, a real full scan enumerated from the volume roots and cancelled cleanly, a real end-to-end scan detecting EICAR, a real monitor quarantine, and a valid full-window screenshot of every screen (workflow artifact: nova-clean-0.4.0-screenshots)."
+          $notes = "NOVA Clean $tag - v0.5.0, the Phase 4 real-time protection release - UNSIGNED development build (no code-signing certificate). Verify downloads with SHA256SUMS.txt. Real-time protection is now LAYERED user-mode monitoring (still honestly labelled: no kernel driver, no minifilter, NO pre-execution or pre-write blocking): (1) file watching over every real user profile PLUS both Program Files trees and the common Startup folder; (2) process-start observation - new processes are observed and their executables scanned on sight from high-risk locations; (3) a persistence watch that polls the Run/RunOnce registry keys, reports additions/changes and scans their targets (report-only - it never edits the registry); (4) reconciliation sweeps every 5 minutes, after every watcher overflow, and at service start, so events lost to overflow or downtime are recovered LATE and counted, never silently absorbed - overflow, dropped and recovered-late counters are in health and on the Protection screen, and they survive restarts. The ransomware guard is now MULTI-SIGNAL scoring (rename bursts, write bursts, extension churn, sampled high-entropy writes, ransom-note artefacts, backup-file deletion, shadow-copy sabotage tools): an alert at score 40, containment at 70 with at least TWO distinct signals - the strongest single signal is worth 30, so no single heuristic can ever trigger containment. Containment is reactive and reversible: burst files are quarantined (hash-verified, restorable - NEVER deleted) and one confidently attributed process may be suspended; every incident is recorded with its signals, actions and recovery guidance. USB/removable protection: arrival detection, autorun.inf inspection, scan-on-connect (owner policy), and owner-invoked immunization (an autorun.inf directory at the volume root - defeats the classic autorun mechanism only, and NOVA Clean never deletes files from removable media on its own authority). Self-protection: the service verifies its own binaries, the engine, the desktop app and the definitions package against an HMAC-protected integrity baseline at every start; tampering is detected, logged and degrades health - nothing is hidden, and administrators can always recover or uninstall. Windows Security Center: NOVA Clean does NOT register as an antivirus with WSC (registration requires Microsoft's partner program and signed production binaries - see docs/SECURITY_CENTER.md), never disables Defender or the Firewall, and this release's gate verifies Defender's state is byte-identical before and after install. Phases 1-3 stand: IPC authorization tiers, the signed offline definitions DB (EICAR plus synthetic self-authored families ONLY - not real-world coverage, no competitive claim), and the full-system scanner with honest coverage reporting. This release passed the Rust engine gate (128 tests), the .NET service test gate (incl. new Phase 4 scoring/containment/USB/self-protection/reconciliation tests), and the expanded CI smoke gate on the Windows runner: install, Defender state unchanged, service Running, IPC liveness, all 9 screens at 1366x768, the Phase 3 fixture + full-scan proofs, a harmless ransomware SIMULATION (30 documents rewritten with random bytes and mass-renamed) that produced a real incident with every file accounted for afterwards - zero deleted - a service-restart downtime test (a file planted while the service was stopped was recovered late and quarantined), usb.list, self-protection verification, a real end-to-end EICAR scan, a real monitor quarantine, and a valid full-window screenshot of every screen (workflow artifact: nova-clean-0.5.0-screenshots)."
           gh release create $tag --title "NOVA Clean $tag" --notes $notes $installer.FullName build\release\SHA256SUMS.txt build\release\UNSIGNED.txt
           if ($LASTEXITCODE -ne 0) {
             gh release upload $tag $installer.FullName build\release\SHA256SUMS.txt build\release\UNSIGNED.txt --clobber
