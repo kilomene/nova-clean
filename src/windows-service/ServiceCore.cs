@@ -172,6 +172,7 @@ public sealed class ServiceCore
         {
             StartCore();
             TraceStartup("Service startup succeeded. IPC pipe: " + Protocol.PipeName + ".");
+            StartDefinitionsAutoCheck();
         }
         catch (Exception ex)
         {
@@ -233,6 +234,7 @@ public sealed class ServiceCore
 
     public void Stop()
     {
+        try { _definitionsAutoCheckTimer?.Dispose(); } catch (Exception) { }
         try { _ipc?.Stop(); } catch (Exception) { }
         try { Tunnel.Stop(); } catch (Exception) { }
         try { AgentApi.Stop(); } catch (Exception) { }
@@ -260,7 +262,68 @@ public sealed class ServiceCore
     /// (and no definitions package) is staged. States are honest:
     /// applied / rejected / not-configured / engine-unavailable / invalid.
     /// </summary>
+    private readonly object _updateCheckLock = new object();
+
     public UpdatesCheckResult CheckUpdates()
+    {
+        // Serialized: a manual IPC check and an automatic check (below)
+        // must never run the download/verify/activate path concurrently.
+        lock (_updateCheckLock) { return CheckUpdatesCore(); }
+    }
+
+    private System.Threading.Timer? _definitionsAutoCheckTimer;
+    private int _autoCheckInFlight;
+    private int _autoCheckRuns;
+
+    /// <summary>Delay before the first automatic definitions check after service start.</summary>
+    internal static readonly TimeSpan AutoCheckInitialDelay = TimeSpan.FromSeconds(30);
+
+    /// <summary>Recurring automatic definitions check interval.</summary>
+    internal static readonly TimeSpan AutoCheckInterval = TimeSpan.FromHours(6);
+
+    private void StartDefinitionsAutoCheck()
+    {
+        _definitionsAutoCheckTimer = new System.Threading.Timer(
+            _ => RunDefinitionsAutoCheck(Interlocked.Increment(ref _autoCheckRuns) == 1 ? "start" : "scheduled"),
+            null, AutoCheckInitialDelay, AutoCheckInterval);
+    }
+
+    /// <summary>
+    /// v0.9.1 — the owner's standing law: internet wraps around
+    /// everything. When an online definitions source is configured and
+    /// the machine is online, the online layer engages BY ITSELF: this
+    /// runs one check through the SAME verified Phase 7 channel as a
+    /// manual check (signed package, engine verification, atomic
+    /// activation), once shortly after start and then on the recurring
+    /// interval — no manual check chore. When no source is configured
+    /// it is a silent no-op (returns null). When the network is down or
+    /// the source is unreachable, the check's honest state is logged
+    /// and NOTHING changes or degrades: the current verified
+    /// definitions stay, health is untouched, nothing nags. The switch
+    /// between online and offline is the service's job, never the
+    /// user's. Never throws.
+    /// </summary>
+    internal UpdatesCheckResult? RunDefinitionsAutoCheck(string trigger)
+    {
+        if (Interlocked.Exchange(ref _autoCheckInFlight, 1) == 1) return null;
+        try
+        {
+            var settings = State.GetSettings();
+            if (string.IsNullOrWhiteSpace(settings.DefinitionsUpdateUrl)) return null;
+            var result = CheckUpdates();
+            Log.Append("update", "Definitions auto-check (" + trigger + "): state " + result.State + ". " + result.Message);
+            return result;
+        }
+        catch (Exception ex)
+        {
+            try { Log.Append("update", "Definitions auto-check (" + trigger + ") could not run: " + ex.Message + ". Local definitions unchanged."); }
+            catch (Exception) { }
+            return null;
+        }
+        finally { Interlocked.Exchange(ref _autoCheckInFlight, 0); }
+    }
+
+    private UpdatesCheckResult CheckUpdatesCore()
     {
         string dir = Path.Combine(DataDir, "updates");
         string defsPackagePath = Path.Combine(dir, "definitions-package.db");
@@ -493,8 +556,12 @@ public sealed class ServiceCore
     }
 
     /// <summary>
-    /// The Agent API listener runs ONLY when the owner enabled Agent Access AND
-    /// the kill switch is not engaged. Default (disabled) = no listener at all.
+    /// The Agent API listener runs ONLY when Agent Access is enabled AND
+    /// the kill switch is not engaged AND the fail-secure gates pass.
+    /// Since v0.9.1 Agent Access is enabled BY DEFAULT (owner order), so
+    /// on a healthy fresh install the listener comes up on its own at
+    /// start; the owner can still turn it off, and the kill switch stops
+    /// it immediately.
     /// </summary>
     public void ReconcileAgentListener()
     {
@@ -578,6 +645,8 @@ public sealed class ServiceCore
                 LastCheckUtc = SelfProtection.LastCheckUtc
             },
             QuarantineCount = Quarantine.Count,
+            DataDirSecure = DataDirSecure,
+            DataDirSecurityError = DataDirSecure ? null : DataDirSecurityError,
             UtcNow = DateTimeOffset.UtcNow
         };
     }
