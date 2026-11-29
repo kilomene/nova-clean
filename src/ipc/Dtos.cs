@@ -536,12 +536,18 @@ public sealed class AgentStatusResult
 /// <summary>One action of a pending remediation plan, as shown to the owner in the consent prompt.</summary>
 public sealed class PlanActionDto
 {
-    /// <summary>quarantine-file | quarantine-restore | quarantine-delete</summary>
+    /// <summary>quarantine-file | quarantine-restore | quarantine-delete |
+    /// stop-process | remove-persistence | restore-setting |
+    /// remove-task-file | remove-startup-file | boot-pending (Phase 5)</summary>
     public string Type { get; set; } = "";
     /// <summary>File path for quarantine-file; the recorded original path for quarantine-restore/delete.</summary>
     public string Path { get; set; } = "";
     /// <summary>Opaque quarantine id for quarantine-restore/delete actions; empty otherwise.</summary>
     public string QuarantineId { get; set; } = "";
+    /// <summary>Phase 5: persistence entry id for remove-persistence / boot-pending actions; empty otherwise.</summary>
+    public string EntryId { get; set; } = "";
+    /// <summary>Phase 5: setting key for restore-setting actions; empty otherwise.</summary>
+    public string SettingKey { get; set; } = "";
     public string Reason { get; set; } = "";
     /// <summary>SHA-256 (hex) the approval is bound to, captured at propose time.</summary>
     public string? Sha256 { get; set; }
@@ -578,4 +584,149 @@ public sealed class UpdatesCheckResult
     public string Message { get; set; } = "";
     public string CurrentDefinitionsVersion { get; set; } = "";
     public string CurrentEngineVersion { get; set; } = "";
+}
+
+// ---- Phase 5: offline recovery & trusted remediation ----
+
+/// <summary>One persistence entry found by an investigation (live system or
+/// offline target). Classification is evidence-based and never a conviction:
+/// "attributed-to-detection" requires the entry's target to match a real
+/// detection; presence alone is reported, not condemned.</summary>
+public sealed class PersistenceEntryDto
+{
+    /// <summary>Stable id within the investigation scope, e.g. "live:registry:HKLM\...\Run::Evil" or "offline:task:NcP5EvilTask".</summary>
+    public string Id { get; set; } = "";
+    /// <summary>registry-run | registry-run-once | startup-folder | scheduled-task | service | driver |
+    /// wmi-subscription | ifeo-debugger | app-init | shell-extension | browser-extension | hosts-entry |
+    /// proxy-setting | dns-setting | firewall-rule | defender-exclusion</summary>
+    public string Kind { get; set; } = "";
+    public string Name { get; set; } = "";
+    /// <summary>The entry's raw target/value as recorded by the system (command line, image path, hosts line…).</summary>
+    public string Target { get; set; } = "";
+    /// <summary>Where the entry lives (registry key path, task store path, hive file…). </summary>
+    public string Location { get; set; } = "";
+    /// <summary>Executable path extracted from Target; empty when none could be extracted.</summary>
+    public string TargetPath { get; set; } = "";
+    public bool TargetExists { get; set; }
+    /// <summary>attributed-to-detection | suspicious-location | known-system-location | unattributed</summary>
+    public string Classification { get; set; } = "";
+    /// <summary>One plain sentence naming the fact that decided the classification.</summary>
+    public string Evidence { get; set; } = "";
+}
+
+/// <summary>Result of recovery.investigate (live) or recovery.offlineInvestigate.</summary>
+public sealed class InvestigationResult
+{
+    /// <summary>live-system | offline-target</summary>
+    public string Scope { get; set; } = "";
+    /// <summary>The offline target root; empty for a live investigation.</summary>
+    public string TargetRoot { get; set; } = "";
+    public DateTimeOffset InvestigatedAtUtc { get; set; }
+    /// <summary>Entries, worst-first (attributed, then suspicious, then the rest). Bounded for the IPC frame;
+    /// TotalEntries carries the true count and Truncated says when Entries is a prefix.</summary>
+    public PersistenceEntryDto[] Entries { get; set; } = Array.Empty<PersistenceEntryDto>();
+    public int TotalEntries { get; set; }
+    public bool Truncated { get; set; }
+    public int AttributedCount { get; set; }
+    public int SuspiciousCount { get; set; }
+    /// <summary>Security-configuration findings (Defender tampering, exclusions, WMI indicators…) — evidence, never auto-acted on.</summary>
+    public string[] SecurityFindings { get; set; } = Array.Empty<string>();
+    /// <summary>no-severe-indicators | severe-compromise-suspected</summary>
+    public string SevereAssessment { get; set; } = "no-severe-indicators";
+    /// <summary>The evidence behind a severe-compromise assessment; empty when none.</summary>
+    public string[] SevereEvidence { get; set; } = Array.Empty<string>();
+    /// <summary>What to do when SevereAssessment is severe-compromise-suspected; empty otherwise.</summary>
+    public string SevereGuidance { get; set; } = "";
+    /// <summary>Bounded honesty notes (unreadable hives, locked repository files, caps reached…).</summary>
+    public string[] Notes { get; set; } = Array.Empty<string>();
+}
+
+/// <summary>recovery.plan payload: build a remediation plan for one file the
+/// last scan detected. The path is only a lookup key — the service builds
+/// the plan from its OWN scan results and investigation, never from
+/// caller-supplied actions.</summary>
+public sealed class RecoveryPlanPayload
+{
+    public string DetectionPath { get; set; } = "";
+}
+
+/// <summary>recovery.offlineInvestigate payload.</summary>
+public sealed class OfflineTargetPayload
+{
+    /// <summary>Absolute path of the offline Windows installation root (the
+    /// directory that contains Windows\, Users\, ProgramData\).</summary>
+    public string TargetRoot { get; set; } = "";
+}
+
+/// <summary>recovery.offlinePlan payload.</summary>
+public sealed class OfflinePlanPayload
+{
+    public string TargetRoot { get; set; } = "";
+    /// <summary>The detected file's path AS RECORDED ON THE OFFLINE SYSTEM
+    /// (e.g. C:\Users\Victim\Downloads\evil.exe) — matched against the
+    /// offline scan's detections held by the service.</summary>
+    public string ThreatPath { get; set; } = "";
+}
+
+/// <summary>recovery.execute payload.</summary>
+public sealed class RecoveryExecutePayload
+{
+    public string PlanId { get; set; } = "";
+}
+
+/// <summary>Outcome of recovery.execute: per-action results plus the
+/// post-clean verification, in the Phase 5 state vocabulary.</summary>
+public sealed class RecoveryExecuteResult
+{
+    public bool Ok { get; set; }
+    public string PlanId { get; set; } = "";
+    /// <summary>One human-readable line per executed action, in plan order.</summary>
+    public string[] ActionResults { get; set; } = Array.Empty<string>();
+    /// <summary>remediated-verified | remediated-unverified | partially-remediated | verification-incomplete</summary>
+    public string VerificationState { get; set; } = "";
+    /// <summary>Traces the ENGINE's verification still attributes to the threat after execution.</summary>
+    public int TracesRemaining { get; set; }
+    public string[] RemainingTraces { get; set; } = Array.Empty<string>();
+    /// <summary>Offline plans only: registry persistence that cannot be edited offline and is
+    /// recorded as a pending-boot proposal for the installed service (fresh owner consent required there).</summary>
+    public int PendingBootActions { get; set; }
+    public string Message { get; set; } = "";
+}
+
+/// <summary>Outcome of recovery.rollback.</summary>
+public sealed class RecoveryRollbackResult
+{
+    public bool Ok { get; set; }
+    public string Message { get; set; } = "";
+    /// <summary>What was restored (persistence entries re-added, settings reverted, services re-enabled).</summary>
+    public string[] Restored { get; set; } = Array.Empty<string>();
+}
+
+/// <summary>recovery.status: the recovery subsystem's current picture.</summary>
+public sealed class RecoveryStatusResult
+{
+    /// <summary>never-run | completed | failed</summary>
+    public string InvestigationState { get; set; } = "never-run";
+    public DateTimeOffset? LastInvestigationUtc { get; set; }
+    public int PersistenceEntries { get; set; }
+    public int AttributedCount { get; set; }
+    public int SuspiciousCount { get; set; }
+    /// <summary>no-severe-indicators | severe-compromise-suspected | not-assessed</summary>
+    public string SevereAssessment { get; set; } = "not-assessed";
+    public string[] SevereEvidence { get; set; } = Array.Empty<string>();
+    public string LastPlanSummary { get; set; } = "";
+    /// <summary>remediated-verified | remediated-unverified | partially-remediated | verification-incomplete | none</summary>
+    public string LastVerificationState { get; set; } = "none";
+    public int LastTracesRemaining { get; set; }
+    public string[] LastRemainingTraces { get; set; } = Array.Empty<string>();
+    public DateTimeOffset? LastExecutionUtc { get; set; }
+    /// <summary>True when a pending-boot proposal file exists (on this system or recorded from an offline target).</summary>
+    public bool PendingBootActionsPresent { get; set; }
+    public int PendingBootActionCount { get; set; }
+    /// <summary>The most recent offline target root investigated/planned; empty when none.</summary>
+    public string OfflineTargetRoot { get; set; } = "";
+    /// <summary>Self-protection status of the product's own components (incl. the recovery tool):
+    /// the recovery environment only trusts components this verification covers.</summary>
+    public string ComponentVerification { get; set; } = "";
+    public string[] Notes { get; set; } = Array.Empty<string>();
 }
