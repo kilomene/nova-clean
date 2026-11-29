@@ -50,6 +50,12 @@ public static class Protocol
     // indicators). It is NOT a memory scan and is never part of Full Scan
     // disk coverage.
     public const string CmdProcessInspect = "process.inspect";
+    // Phase 4 — real-time protection surface. Incidents and USB state are
+    // read-only; immunization MODIFIES removable media and is therefore
+    // privileged (owner/admin tier) and owner-invoked only.
+    public const string CmdProtectionIncidents = "protection.incidents";
+    public const string CmdUsbList = "usb.list";
+    public const string CmdUsbImmunize = "usb.immunize";
 
     /// <summary>Every command the server will ever dispatch. Anything else is an error.</summary>
     public static readonly string[] AllCommands =
@@ -58,7 +64,7 @@ public static class Protocol
         CmdQuarantineList, CmdQuarantineRestore, CmdQuarantineDelete,
         CmdSettingsGet, CmdSettingsSet, CmdEventsList, CmdUpdatesCheck,
         CmdAgentConsent, CmdAgentKillSwitch, CmdAgentRotateToken, CmdAgentAudit, CmdAgentStatus,
-        CmdProcessInspect
+        CmdProcessInspect, CmdProtectionIncidents, CmdUsbList, CmdUsbImmunize
     };
 
     /// <summary>
@@ -77,7 +83,10 @@ public static class Protocol
         "agentTunnelEnabled",   // bool   - Phase 9: Cloudflare tunnel supervisor runs only when true AND Agent Access is on (default false)
         "agentTunnelHostname",  // string - public tunnel hostname (default win-agt.novamail.store); DNS is an install-time owner action
         "fullScanIncludeRemovable", // bool - Phase 3: Full Scan also covers ready removable volumes (default false — policy choice, always visible in the coverage report)
-        "scanLowPriority"       // bool   - Phase 3: run scans at below-normal thread priority (background mode, default false)
+        "scanLowPriority",      // bool   - Phase 3: run scans at below-normal thread priority (background mode, default false)
+        "usbScanOnConnect",     // bool   - Phase 4: scan a removable volume when it connects (default true)
+        "ransomwareGuardEnabled", // bool - Phase 4: multi-signal ransomware scoring + containment (default true)
+        "processWatchEnabled"   // bool   - Phase 4: process-start observation layer (default true)
     };
 }
 
