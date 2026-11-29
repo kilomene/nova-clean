@@ -84,12 +84,12 @@
                   Visibility="{Binding HasSevere, Converter={StaticResource BoolToVis}}">
             <TextBlock Text="{Binding SevereText}" Style="{StaticResource Nova.Text.Body}" Foreground="White"/>
           </Border>
-          <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-            <Button Content="Investigate persistence" Style="{StaticResource Nova.Button.Secondary}" Command="{Binding InvestigateCommand}"/>
-            <Button Content="Build plan for last detection" Style="{StaticResource Nova.Button.Secondary}" Command="{Binding BuildPlanCommand}" Margin="10,0,0,0"/>
-            <Button Content="Execute approved plan" Style="{StaticResource Nova.Button.Secondary}" Command="{Binding ExecutePlanCommand}" Margin="10,0,0,0"/>
-            <Button Content="Roll back last remediation" Style="{StaticResource Nova.Button.Ghost}" Command="{Binding RollbackRecoveryCommand}" Margin="10,0,0,0"/>
-          </StackPanel>
+          <WrapPanel Margin="0,12,0,0">
+            <Button Content="Investigate persistence" Style="{StaticResource Nova.Button.Secondary}" Command="{Binding InvestigateCommand}" Margin="0,0,10,8"/>
+            <Button Content="Build plan for last detection" Style="{StaticResource Nova.Button.Secondary}" Command="{Binding BuildPlanCommand}" Margin="0,0,10,8"/>
+            <Button Content="Execute approved plan" Style="{StaticResource Nova.Button.Secondary}" Command="{Binding ExecutePlanCommand}" Margin="0,0,10,8"/>
+            <Button Content="Roll back last remediation" Style="{StaticResource Nova.Button.Ghost}" Command="{Binding RollbackRecoveryCommand}" Margin="0,0,0,8"/>
+          </WrapPanel>
           <TextBlock Text="{Binding RecoveryPlanText}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,8,0,0"/>
           <TextBlock Text="{Binding InvestigationSummary}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,10,0,0"/>
           <ItemsControl ItemsSource="{Binding InvestigationRows}" Margin="0,6,0,0">
@@ -109,14 +109,11 @@
             <TextBox Grid.Column="0" Style="{StaticResource Nova.TextBox}" Text="{Binding OfflineTargetRoot}" Margin="0,0,6,0"/>
             <TextBox Grid.Column="1" Style="{StaticResource Nova.TextBox}" Text="{Binding OfflineThreatPath}" Margin="6,0,0,0"/>
           </Grid>
-          <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-            <TextBlock Text="Target root, e.g. E:\" Style="{StaticResource Nova.Text.Caption}"/>
-            <TextBlock Text="Threat Windows path from the offline scan, e.g. C:\Users\Victim\evil.exe" Style="{StaticResource Nova.Text.Caption}" Margin="24,0,0,0"/>
-          </StackPanel>
-          <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-            <Button Content="Investigate offline target" Style="{StaticResource Nova.Button.Secondary}" Command="{Binding OfflineInvestigateCommand}"/>
-            <Button Content="Build offline plan" Style="{StaticResource Nova.Button.Secondary}" Command="{Binding OfflinePlanCommand}" Margin="10,0,0,0"/>
-          </StackPanel>
+          <TextBlock Text="Left: target root, e.g. E:\        Right: threat Windows path from the offline scan, e.g. C:\Users\Victim\evil.exe" Style="{StaticResource Nova.Text.Caption}" Margin="0,4,0,0"/>
+          <WrapPanel Margin="0,10,0,0">
+            <Button Content="Investigate offline target" Style="{StaticResource Nova.Button.Secondary}" Command="{Binding OfflineInvestigateCommand}" Margin="0,0,10,8"/>
+            <Button Content="Build offline plan" Style="{StaticResource Nova.Button.Secondary}" Command="{Binding OfflinePlanCommand}" Margin="0,0,0,8"/>
+          </WrapPanel>
           <TextBlock Text="How remediation works: the engine builds a trace map for a confirmed detection; every proposed action shows its impact and recovery path; execution needs YOUR approval of the exact plan on the Agent Access screen, re-verifies every target's identity at execution time, journals a backup before each change, and ends with a rescan + trace recount whose result is stated plainly (remediated-verified / remediated-unverified / partially-remediated / verification-incomplete) — never an absolute 'eradicated' claim. Offline registry hives are read-only by design: registry persistence found offline is recorded as a pending-boot proposal, and the booted system must re-verify it and obtain fresh consent. The standalone recovery tool (NovaClean.Recovery.exe, in the recovery folder) verifies its own components against the shipped manifest before it runs. Creating bootable WinRE/USB media is documented in docs/RECOVERY.md — it is not automated by this Alpha build." Style="{StaticResource Nova.Text.Caption}" Margin="0,10,0,0"/>
         </StackPanel>
       </Border>
