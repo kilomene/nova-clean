@@ -235,8 +235,9 @@ Type: filesandordirs; Name: "{commonappdata}\NovaClean\definitions"
   answers on its IPC pipe, and proves its startup trace shows a
   completed start with no construction/startup failure. The verdict
   (PASS, or FAIL naming exactly what did not come up) is written to
-  {app}\install-verification.txt and to the setup log; on FAIL the
-  finished page says so in plain words instead of declaring success.
+  install-verification.txt in the install folder and to the setup
+  log; on FAIL the finished page says so in plain words instead of
+  declaring success.
   (The v0.9.0 installer declared success on the owner's PC while the
   service could not start on a machine shaped like his — the false
   finish this exists to kill.) }
