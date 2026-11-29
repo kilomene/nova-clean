@@ -185,14 +185,18 @@ Type: filesandordirs; Name: "{commonappdata}\NovaClean\agent-audit.jsonl"
 Type: filesandordirs; Name: "{commonappdata}\NovaClean\agent-token.txt"
 Type: filesandordirs; Name: "{commonappdata}\NovaClean\quarantine-index.json"
 ; Phase 6 §4: the uninstall contract now covers EVERY root-level file the
-; service creates — the five below were previously left behind (found by
-; auditing the service's data-dir writes against this list; a contract
-; test in NovaClean.Service.Tests keeps the two in step).
+; service creates — the six below were previously left behind (the first
+; five found by auditing the service's data-dir writes against this list;
+; the sixth, monitor-state.json, was caught by the v0.7.0 gate's own
+; uninstall check in attempt 5 — the audit had missed the user-mode
+; monitor's state file. A contract test in NovaClean.Service.Tests keeps
+; the two lists in step).
 Type: filesandordirs; Name: "{commonappdata}\NovaClean\quarantine-journal.jsonl"
 Type: filesandordirs; Name: "{commonappdata}\NovaClean\protection-incidents.jsonl"
 Type: filesandordirs; Name: "{commonappdata}\NovaClean\integrity-baseline.json"
 Type: filesandordirs; Name: "{commonappdata}\NovaClean\recovery-state.json"
 Type: filesandordirs; Name: "{commonappdata}\NovaClean\scan-checkpoint.json"
+Type: filesandordirs; Name: "{commonappdata}\NovaClean\monitor-state.json"
 Type: filesandordirs; Name: "{commonappdata}\NovaClean\logs"
 Type: filesandordirs; Name: "{commonappdata}\NovaClean\state-integrity.key"
 Type: filesandordirs; Name: "{commonappdata}\NovaClean\owner.sid"
