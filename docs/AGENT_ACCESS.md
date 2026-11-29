@@ -54,16 +54,20 @@ Security invariants:
   kill switch is off.
 - **Pairing before access.** An agent pairs once: `POST /agent/pair`
   with the per-install token in the body returns a session token
-  (24-hour expiry, in-memory only). API auth then accepts the install
-  token or a live session token. Token rotation, the kill switch, or
-  listener stop revokes every session immediately. The pairing rules are
-  proven against the Rust reference state machine
-  (`agent_proto.rs` + `tests/agent_pairing_flow.rs`): pairing refused
-  while disabled, refused on a stale token generation, sessions expire,
-  revocation works.
+  (24-hour expiry, in-memory only). The install token authenticates
+  **only** `POST /agent/pair`; every other route requires a live session
+  token — the install token presented anywhere else is a 401. Token
+  rotation, the kill switch, or listener stop revokes every session
+  immediately. The pairing rules are proven against the Rust reference
+  state machine (`agent_proto.rs` + `tests/agent_pairing_flow.rs`):
+  pairing refused while disabled, refused on a stale token generation,
+  sessions expire, revocation works.
 - **Per-install secret token** (32 random bytes, stored in the service
   data directory, never logged, never returned by any endpoint), compared
-  in constant time. Rotation invalidates the old token immediately.
+  in constant time. Rotation invalidates the old token immediately. At
+  rest the token file holds DPAPI-protected bytes (machine scope, via
+  crypt32 `CryptProtectData`), never the plaintext token; a legacy
+  plaintext file is honoured once and rewritten protected.
 - **Approval gate:** the API can *propose* a remediation plan, but
   execution requires owner consent **for that plan id**, and consent can
   only be granted from the local UI over the named pipe (IPC commands
@@ -72,12 +76,35 @@ Security invariants:
   route. One plan = one consent: execution consumes both. The gate logic
   is implemented and unit-tested in the Rust core (`agent_proto.rs`,
   `AgentGate`) and mirrored in the service (`AgentGate.cs`).
+- **Plans are bound to file identity, not just paths.** At propose time
+  each action records the file's SHA-256 (streamed), size, detection
+  name, severity, confidence, an impact note and a recovery note — the
+  consent prompt shows the owner all of it (path, hash, detection name,
+  confidence, action, impact, recovery). A plan expires 15 minutes after
+  proposal. At execution the gate re-hashes every file target: any
+  mismatch refuses the whole execution and invalidates the plan, and the
+  audit record of an executed plan includes the hashes.
+- **Quarantine restore/delete go through the same gate.** There is no
+  bearer-only restore or delete: `POST /agent/quarantine/plan`
+  (`{id, action: "restore"|"delete"}`) proposes a single-action plan
+  capturing the item's recorded SHA-256 and original path, and it
+  executes only via `/agent/remediation/execute` with owner consent.
+  At execution the stored object's current hash is verified against the
+  approved hash before restore. The old direct
+  `/agent/quarantine/restore|delete` routes refuse with 403.
 - **Plans are built from the service's own last-scan detections.** Agent
   input never names arbitrary paths; there is no arbitrary command
   execution and no arbitrary file access anywhere in the API.
 - **Every request is audit-logged** (allowed or denied) to
   `agent-audit.jsonl` in the service data directory, and the full action
-  history is viewable in the UI's Agent Access screen.
+  history is viewable in the UI's Agent Access screen. The audit log
+  rotates at 5 MB (3 generations kept); an audit write failure flips the
+  reported audit health to unhealthy until the next successful write.
+- **API hardening:** requests are handled concurrently (bounded at 8
+  workers), bodies are capped at 64 KiB before buffering, each request
+  has a ~30 s timeout, and failed auth/pair attempts are rate-limited
+  per remote endpoint (5 failures within 10 minutes → 10-minute
+  lockout, answered 429 and audit-logged).
 - **Kill switch** (UI + IPC): clears any pending plan and consent, stops
   the listener, and disables Agent Access. Re-enabling is only possible
   from the Settings screen on the PC.
@@ -93,7 +120,9 @@ Security invariants:
 | `GET /agent/traces` | Trace map of the last scan's detections |
 | `POST /agent/remediation/propose` | Build a remediation plan from detections |
 | `POST /agent/remediation/execute` | Execute **only** with owner consent for that plan id |
-| `POST /agent/quarantine/list|restore|delete` | Quarantine operations by opaque id |
+| `POST /agent/quarantine/list` | Quarantine list by opaque id |
+| `POST /agent/quarantine/plan` | Propose a restore/delete plan for one quarantine id (`{id, action}`); executes only via `/agent/remediation/execute` with owner consent |
+| `POST /agent/quarantine/restore|delete` | **Refused (403)** — restore/delete are plan actions now, never bearer-only |
 
 ## Tunnel supervision (implemented)
 
@@ -103,15 +132,26 @@ with the owner's settings on every settings change:
 - Wanted only when Agent Access AND the tunnel are enabled and the kill
   switch is off; stopping is immediate in all other states (the kill
   switch stops the tunnel in the same IPC call).
-- Prerequisites are checked and reported verbatim: cloudflared binary
-  (app folder `cloudflared\`, then service data `tunnel\`, then PATH)
-  and `config.yml` in the service data `tunnel\` folder. Missing either
+- Prerequisites are checked and reported verbatim: the cloudflared
+  binary is accepted **only** from the app folder
+  (`<app>\cloudflared\cloudflared.exe` — the service data dir and PATH
+  are never searched, because the service runs as LocalSystem), and
+  `config.yml` in the service data `tunnel\` folder. Missing either
   → state `not-configured` with the precise reason in `agent.status`
   (`TunnelState` / `TunnelDetail`) and on the Agent Access screen.
-- Launch: `cloudflared tunnel --config <data>\tunnel\config.yml run`;
-  unexpected exits are audited, with at most 3 restarts per 10 minutes
-  before the state becomes `failed`. `running` means the process is
-  alive under supervision — edge reachability is not claimed.
+- Before **every** launch the binary is verified
+  (`CloudflaredTrust.Verify`): its SHA-256 must exactly match the
+  admin-installed sibling manifest `cloudflared.sha256`, and it must
+  carry an Authenticode signature — an unsigned or wrong-hash binary is
+  refused, audit-logged, and never started.
+- Launch: `cloudflared tunnel --config <data>\tunnel\config.yml run`.
+  Both output streams are drained asynchronously into the bounded
+  `tunnel\cloudflared.log` so the child can never stall on a full pipe.
+  States are honest: `process-running` means only that the process is
+  alive; `connected` is reported only after cloudflared's own output
+  registers a tunnel connection. Unexpected exits are restarted by the
+  supervisor itself on a timer, at most 3 restarts per 10 minutes
+  before the state becomes `failed`.
 
 ## What still needs the owner at install time (by design)
 
