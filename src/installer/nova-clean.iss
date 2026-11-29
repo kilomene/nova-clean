@@ -39,7 +39,7 @@
 ; downloaded bytes do not match the pinned SHA-256 or the Cloudflare
 ; Authenticode signature does not validate. The installer lays down
 ; cloudflared.exe + a cloudflared.sha256 manifest generated from the
-; exact staged bytes into {app}\cloudflared\ (admin-writable only), and
+; exact staged bytes into {app}\service\cloudflared\ (the service directory, admin-writable only), and
 ; the service re-verifies hash + signature before EVERY launch — a
 ; tampered copy is refused (proven in the release gate). Nothing is ever
 ; downloaded at install time or at runtime. The owner still creates the
@@ -110,8 +110,8 @@ Source: "..\..\build\payload\*"; DestDir: "{app}"; Flags: ignoreversion recurses
 ; release pipeline from the exact staged bytes; the service verifies the
 ; installed copy against it (plus the Cloudflare Authenticode signature)
 ; before every launch.
-Source: "..\..\build\cloudflared\cloudflared.exe"; DestDir: "{app}\cloudflared"; Flags: ignoreversion; Components: cloudflared
-Source: "..\..\build\cloudflared\cloudflared.sha256"; DestDir: "{app}\cloudflared"; Flags: ignoreversion; Components: cloudflared
+Source: "..\..\build\cloudflared\cloudflared.exe"; DestDir: "{app}\service\cloudflared"; Flags: ignoreversion; Components: cloudflared
+Source: "..\..\build\cloudflared\cloudflared.sha256"; DestDir: "{app}\service\cloudflared"; Flags: ignoreversion; Components: cloudflared
 Source: "README-INSTALL.txt"; DestDir: "{app}"; Flags: ignoreversion
 ; Phase 2: the bundled, Ed25519-signed seed definitions package. It lands
 ; in the ACL-protected definitions store so a fully offline install scans
