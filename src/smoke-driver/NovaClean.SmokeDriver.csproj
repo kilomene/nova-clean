@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>NovaClean.SmokeDriver</RootNamespace>
     <AssemblyName>NovaClean.SmokeDriver</AssemblyName>
-    <Version>0.8.0</Version>
+    <Version>0.9.0</Version>
     <StartupObject>NovaClean.SmokeDriver.Program</StartupObject>
     <ApplicationManifest>..\desktop-ui\app.manifest</ApplicationManifest>
     <!-- Test-only CI smoke driver (P1-028): NOT part of the installer payload.
