@@ -409,6 +409,15 @@ public sealed class UserModeMonitor : IDisposable
                     _log.Append("detection", "Detected and quarantined (id " + item.Id + "): " +
                         (verdict.Name.Length > 0 ? verdict.Name : "malicious file"), ev.Path);
                 }
+                else if (verdict.Verdict == "pua")
+                {
+                    // Phase 2 §5: a potentially unwanted program is
+                    // REPORTED, not silently removed — whether to keep or
+                    // remove PUA is the owner's decision, so the watcher
+                    // records the detection and leaves the file in place.
+                    _log.Append("detection", "Potentially unwanted software detected (not quarantined — owner decision): " +
+                        (verdict.Name.Length > 0 ? verdict.Name : "potentially unwanted software"), ev.Path);
+                }
             }
             catch (Exception ex)
             {
