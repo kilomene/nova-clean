@@ -10,9 +10,14 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>NovaClean.Service</RootNamespace>
     <AssemblyName>NovaCleanService</AssemblyName>
-    <Version>0.1.2</Version>
+    <Version>0.2.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\ipc\NovaClean.Ipc.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Phase 1 §10 proofs: the service test project exercises internal
+         seams (e.g. the ScanManager fake-engine constructor). -->
+    <InternalsVisibleTo Include="NovaClean.Service.Tests" />
   </ItemGroup>
 </Project>
