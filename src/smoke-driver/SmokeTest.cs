@@ -976,6 +976,21 @@ public static class SmokeTest
             }
             try { await RunPhase7(result, client); }
             catch (Exception ex) { result.Errors.Add("phase7 section failed: " + ex.GetType().Name + ": " + ex.Message); }
+            if (ownerPhase == "set")
+            {
+                // RunPhase7's teardown restores a clean slate — its
+                // restore CLEARS the definitions update source. In the
+                // set phase that would destroy the very state the
+                // verify phase must find after the gate restarts the
+                // service (this exact self-sabotage failed the first
+                // full gate attempt: the batch was set and read back,
+                // then Phase 7 cleared the URL on its way out). So the
+                // batch is applied once more, LAST, and its read-back
+                // re-verified: the set process leaves the service
+                // holding exactly the owner's batch.
+                try { await RunOwnerSettingsSet(result, client); }
+                catch (Exception ex) { result.Errors.Add("owner settings set phase (final re-apply) failed: " + ex.GetType().Name + ": " + ex.Message); }
+            }
             Progress("agent-session-only: session=" + result.P7AgentSessionOk +
                 " unapprovedRefused=" + result.P7UnapprovedRefused +
                 " outOfSetRefused=" + result.P7OutOfSetRefused +
