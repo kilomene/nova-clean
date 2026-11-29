@@ -3,9 +3,11 @@
 Status: **pairing + tunnel supervision implemented** (Phase 9, tunnel
 milestone). The localhost Agent Deep-Clean API, the pairing flow, the
 owner-approval gate, the audit log, the kill switch, the UI screen and
-the cloudflared supervisor all exist in code. **cloudflared is not
-bundled** and no tunnel exists until the owner does the one-time
-install-time setup in their own Cloudflare account (below) — until then
+the cloudflared supervisor all exist in code. **cloudflared ships
+bundled** as an optional installer component since Phase 6 (pinned and
+verified — see `docs/DEPENDENCY_INVENTORY.md`), and no tunnel exists
+until the owner does the one-time install-time setup in their own
+Cloudflare account (below) — until then
 the service honestly reports the tunnel as `not-configured` with the
 precise missing piece. The public hostname is **win-agt.novamail.store**
 (owner decision, 2026-11-28 — the flattened one-level scheme, like
@@ -133,9 +135,9 @@ with the owner's settings on every settings change:
   switch is off; stopping is immediate in all other states (the kill
   switch stops the tunnel in the same IPC call).
 - Prerequisites are checked and reported verbatim: the cloudflared
-  binary is accepted **only** from the app folder
-  (`<app>\cloudflared\cloudflared.exe` — the service data dir and PATH
-  are never searched, because the service runs as LocalSystem), and
+  binary is accepted **only** from the service folder
+  (`<app>\service\cloudflared\cloudflared.exe` — the service data dir
+  and PATH are never searched, because the service runs as LocalSystem), and
   `config.yml` in the service data `tunnel\` folder. Missing either
   → state `not-configured` with the precise reason in `agent.status`
   (`TunnelState` / `TunnelDetail`) and on the Agent Access screen.
@@ -159,7 +161,7 @@ with the owner's settings on every settings change:
    installer as an optional component (default on): the official
    Cloudflare binary, pinned by SHA-256 at build time
    (`src/installer/cloudflared.pin.txt`) and laid down in
-   `<app>\cloudflared\` with its verification manifest. The owner may
+   `<app>\service\cloudflared\` with its verification manifest. The owner may
    deselect the component or replace the binary with their own copy —
    the service verifies hash + Authenticode before every launch either
    way, and nothing is ever downloaded at install time or runtime.
