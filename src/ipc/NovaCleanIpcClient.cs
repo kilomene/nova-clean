@@ -1,4 +1,5 @@
 using System.IO.Pipes;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 
@@ -96,7 +97,15 @@ public sealed class NovaCleanIpcClient
         if (bytes.Length > Protocol.MaxMessageBytes)
             throw new InvalidOperationException("IPC request exceeds the 64 KiB protocol limit.");
 
-        using var pipe = new NamedPipeClientStream(".", _pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        // TokenImpersonationLevel.Impersonation is EXPLICIT and load-bearing:
+        // the (serverName, pipeName, direction, options) overload defaults to
+        // TokenImpersonationLevel.None in .NET (unlike .NET Framework), and
+        // with None the service cannot impersonate the client to establish
+        // its identity (P1-001), so it denies every command — the v0.2.0
+        // release gate caught exactly that ("Client identity could not be
+        // verified" on a healthy local connection).
+        using var pipe = new NamedPipeClientStream(".", _pipeName, PipeDirection.InOut, PipeOptions.Asynchronous,
+            TokenImpersonationLevel.Impersonation);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(_connectTimeoutMs + 10000);
         await pipe.ConnectAsync(_connectTimeoutMs).ConfigureAwait(false);
