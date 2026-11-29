@@ -29,6 +29,17 @@ public sealed class NovaCleanIpcClient
         RequireResult<ScanStatusResult>(await SendAsync(Protocol.CmdScanStart,
             new ScanStartPayload { Mode = mode, Paths = paths }, ct).ConfigureAwait(false));
 
+    /// <summary>Phase 3: start a scan, optionally resuming the interrupted scan recorded in the service checkpoint.</summary>
+    public async Task<ScanStatusResult> StartScanAsync(string mode, string[]? paths, bool resume, CancellationToken ct = default) =>
+        RequireResult<ScanStatusResult>(await SendAsync(Protocol.CmdScanStart,
+            new ScanStartPayload { Mode = mode, Paths = paths, Resume = resume }, ct).ConfigureAwait(false));
+
+    /// <summary>Phase 3: process inspection (separate, labelled; NOT a memory scan).
+    /// start=true kicks off an inspection when none is running; returns the latest state.</summary>
+    public async Task<ProcessInspectionResult> ProcessInspectAsync(bool start, CancellationToken ct = default) =>
+        RequireResult<ProcessInspectionResult>(await SendAsync(Protocol.CmdProcessInspect,
+            new ProcessInspectPayload { Start = start }, ct).ConfigureAwait(false));
+
     public async Task<ScanStatusResult> CancelScanAsync(CancellationToken ct = default) =>
         RequireResult<ScanStatusResult>(await SendAsync(Protocol.CmdScanCancel, null, ct).ConfigureAwait(false));
 
