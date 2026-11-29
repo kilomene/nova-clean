@@ -47,6 +47,12 @@ jobs:
           # payload, so the shipped NovaClean.exe carries no smoke mode.
           dotnet publish src/smoke-driver/NovaClean.SmokeDriver.csproj -c Release -r win-x64 --self-contained true -o build\publish\smoke-driver
           if ($LASTEXITCODE -ne 0) { throw "smoke-driver publish failed" }
+          # Phase 5: the standalone recovery tool. It ships in its own
+          # payload\recovery folder (never merged with anything) and is
+          # verified at runtime against recovery-manifest.txt, generated
+          # at staging time from the exact payload bytes.
+          dotnet publish src/recovery-cli/NovaClean.Recovery.csproj -c Release -r win-x64 --self-contained true -o build\publish\recovery
+          if ($LASTEXITCODE -ne 0) { throw "recovery CLI publish failed" }
 
       - name: Stage installer payload (build\payload - COMPLETE publish outputs, NEVER merged flat)
         shell: pwsh
@@ -65,6 +71,22 @@ jobs:
           Copy-Item build\publish\desktop\* build\payload\ -Recurse -Force
           Copy-Item build\publish\service\* build\payload\service\ -Recurse -Force
           Copy-Item src\engine\target\release\nova-clean-engine.exe build\payload\service\engine\
+          # Phase 5: stage the recovery tool in its OWN folder and generate
+          # its component manifest from the exact staged bytes (sha256sum
+          # format). The recovery CLI refuses to run when any listed
+          # component differs from this manifest.
+          New-Item -ItemType Directory -Force build\payload\recovery | Out-Null
+          Copy-Item build\publish\recovery\NovaClean.Recovery.exe build\payload\recovery\
+          $manifestLines = @("# NOVA Clean recovery component manifest - SHA-256 of the exact shipped bytes, generated at build time.")
+          foreach ($rel in @("service/engine/nova-clean-engine.exe", "recovery/NovaClean.Recovery.exe", "service/NovaCleanService.dll")) {
+            $payloadPath = Join-Path "build\payload" ($rel -replace '/', '\')
+            if (-not (Test-Path $payloadPath)) { throw "Cannot generate the recovery manifest: $rel is missing from the payload" }
+            $hash = (Get-FileHash $payloadPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            $manifestLines += "$hash  $rel"
+          }
+          $manifestLines | Set-Content build\payload\recovery\recovery-manifest.txt -Encoding ascii
+          "Recovery manifest generated:"
+          $manifestLines | ForEach-Object { "  $_" }
 
       - name: "DIAGNOSTIC: name the files the old flat merge corrupted (non-gating)"
         shell: pwsh
@@ -91,7 +113,8 @@ jobs:
             "NovaClean.exe", "NovaClean.dll", "NovaClean.runtimeconfig.json", "NovaClean.deps.json",
             "NovaClean.Ipc.dll",
             "service\NovaCleanService.exe", "service\NovaCleanService.dll", "service\NovaCleanService.runtimeconfig.json", "service\NovaCleanService.deps.json",
-            "service\NovaClean.Ipc.dll", "service\engine\nova-clean-engine.exe"
+            "service\NovaClean.Ipc.dll", "service\engine\nova-clean-engine.exe",
+            "recovery\NovaClean.Recovery.exe", "recovery\recovery-manifest.txt"
           )
           $missing = $required | Where-Object { -not (Test-Path (Join-Path "build\payload" $_)) }
           if ($missing) { throw "Installer payload is INCOMPLETE - missing: $($missing -join ', ')" }
@@ -169,6 +192,64 @@ jobs:
           New-Item -ItemType Directory -Force build\smoke | Out-Null
           $defender | ConvertTo-Json | Set-Content build\smoke\defender-before.json
           "Defender BEFORE install: service=$($defender.service) antivirus=$($defender.antivirusEnabled) realtime=$($defender.realtimeEnabled)"
+          # --- Phase 5 fixtures: a live persistence chain + two offline
+          # targets. The smoke driver runs the real recovery path against
+          # them (scan -> investigate -> plan -> consent -> execute ->
+          # verify -> rollback). All payloads are the EICAR test string.
+          $eicar = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
+          $p5 = Join-Path $PWD "build\smoke\phase5"
+          # LIVE: payload + HKCU Run value + scheduled task (+ a Defender
+          # exclusion over the fixture dir where the runner permits it;
+          # the plan then also carries a restore-setting action — the
+          # driver's assertions hold either way).
+          $liveDir = Join-Path $p5 "live"
+          New-Item -ItemType Directory -Force $liveDir | Out-Null
+          [System.IO.File]::WriteAllText((Join-Path $liveDir "payload.exe"), $eicar)
+          reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v NcP5Evil /t REG_SZ /d "`"$(Join-Path $liveDir 'payload.exe')`"" /f | Out-Null
+          schtasks /create /tn "NcP5EvilTask" /tr "`"$(Join-Path $liveDir 'payload.exe')`"" /sc ONCE /st 23:59 /f | Out-Null
+          try {
+            Add-MpPreference -ExclusionPath $liveDir -ErrorAction Stop
+            "Phase 5 live fixture: Defender exclusion planted over $liveDir"
+          } catch {
+            "Phase 5 live fixture: Defender exclusion NOT planted ($($_.Exception.Message)) - the plan simply carries no restore-setting action"
+          }
+          "Phase 5 live fixture ready in $liveDir"
+          # OFFLINE A: payload + task XML + startup file + a minimal
+          # SOFTWARE hive (every real install has hives; the product
+          # requires one before it will treat a folder as an install).
+          $offA = Join-Path $p5 "offline-a"
+          New-Item -ItemType Directory -Force (Join-Path $offA "Windows\System32\Tasks") | Out-Null
+          New-Item -ItemType Directory -Force (Join-Path $offA "Windows\System32\config") | Out-Null
+          New-Item -ItemType Directory -Force (Join-Path $offA "Users\Victim\Downloads") | Out-Null
+          New-Item -ItemType Directory -Force (Join-Path $offA "Users\Victim\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup") | Out-Null
+          [System.IO.File]::WriteAllText((Join-Path $offA "Users\Victim\Downloads\payload.exe"), $eicar)
+          [System.IO.File]::WriteAllText((Join-Path $offA "Users\Victim\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\payload-startup.exe"), $eicar)
+          $taskXml = '<?xml version="1.0" encoding="UTF-16"?>' + "`n" +
+            '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">' + "`n" +
+            '  <Actions Context="Author"><Exec><Command>C:\Users\Victim\Downloads\payload.exe</Command></Exec></Actions>' + "`n" +
+            '</Task>'
+          [System.IO.File]::WriteAllText((Join-Path $offA "Windows\System32\Tasks\NcP5EvilTask"), $taskXml, [System.Text.Encoding]::Unicode)
+          reg add "HKLM\SOFTWARE\NcP5Empty\Microsoft\Windows NT\CurrentVersion" /v ProductName /t REG_SZ /d "Windows 10 Pro (fixture)" /f | Out-Null
+          reg save "HKLM\SOFTWARE\NcP5Empty" (Join-Path $offA "Windows\System32\config\SOFTWARE") /y | Out-Null
+          reg delete "HKLM\SOFTWARE\NcP5Empty" /f | Out-Null
+          "Phase 5 offline-A fixture ready in $offA"
+          # OFFLINE B: payload + REAL hives whose Run entry and service
+          # point at the payload. Registry persistence cannot be edited
+          # offline (hives are read-only by design) -> the plan must turn
+          # them into boot-pending proposals, never touch the hives.
+          $offB = Join-Path $p5 "offline-b"
+          New-Item -ItemType Directory -Force (Join-Path $offB "Windows\System32\config") | Out-Null
+          New-Item -ItemType Directory -Force (Join-Path $offB "Users\Victim\Downloads") | Out-Null
+          [System.IO.File]::WriteAllText((Join-Path $offB "Users\Victim\Downloads\payload.exe"), $eicar)
+          reg add "HKLM\SOFTWARE\NcP5Fixture\Microsoft\Windows\CurrentVersion\Run" /v NcP5Evil /t REG_SZ /d "C:\Users\Victim\Downloads\payload.exe" /f | Out-Null
+          reg save "HKLM\SOFTWARE\NcP5Fixture" (Join-Path $offB "Windows\System32\config\SOFTWARE") /y | Out-Null
+          reg delete "HKLM\SOFTWARE\NcP5Fixture" /f | Out-Null
+          reg add "HKLM\SOFTWARE\NcP5SvcFixture\ControlSet001\Services\BadSvc" /v ImagePath /t REG_SZ /d "C:\Users\Victim\Downloads\payload.exe" /f | Out-Null
+          reg add "HKLM\SOFTWARE\NcP5SvcFixture\ControlSet001\Services\BadSvc" /v Type /t REG_DWORD /d 16 /f | Out-Null
+          reg add "HKLM\SOFTWARE\NcP5SvcFixture\ControlSet001\Services\BadSvc" /v Start /t REG_DWORD /d 2 /f | Out-Null
+          reg save "HKLM\SOFTWARE\NcP5SvcFixture" (Join-Path $offB "Windows\System32\config\SYSTEM") /y | Out-Null
+          reg delete "HKLM\SOFTWARE\NcP5SvcFixture" /f | Out-Null
+          "Phase 5 offline-B fixture ready in $offB"
 
       - name: "SMOKE 1/6: Install the freshly built installer silently"
         shell: pwsh
@@ -186,7 +267,8 @@ jobs:
           $required = @(
             "NovaClean.exe", "NovaClean.dll", "NovaClean.runtimeconfig.json", "NovaClean.deps.json",
             "service\NovaCleanService.exe", "service\NovaCleanService.dll", "service\NovaCleanService.runtimeconfig.json", "service\NovaCleanService.deps.json",
-            "service\engine\nova-clean-engine.exe"
+            "service\engine\nova-clean-engine.exe",
+            "recovery\NovaClean.Recovery.exe", "recovery\recovery-manifest.txt"
           )
           $missing = $required | Where-Object { -not (Test-Path (Join-Path $app $_)) }
           if ($missing) { throw "Installed tree is INCOMPLETE - missing: $($missing -join ', ')" }
@@ -362,8 +444,9 @@ jobs:
           if (Test-Path $crashLog) { Remove-Item $crashLog -Force }
           $resultPath = Join-Path $env:ProgramData "NovaClean\logs\smoke-result.json"
           if (Test-Path $resultPath) { Remove-Item $resultPath -Force }
+          $p5root = Join-Path $PWD "build\smoke\phase5"
           $exe = Join-Path $env:ProgramFiles "NovaClean\NovaClean.SmokeDriver.exe"
-          $smokeArgs = @("--smoke-test", "--smoke-scan-dir", $fixture, "--smoke-phase3-dir", $p3, "--smoke-screenshots", $shots, "--smoke-out", $resultPath)
+          $smokeArgs = @("--smoke-test", "--smoke-scan-dir", $fixture, "--smoke-phase3-dir", $p3, "--smoke-phase5-root", $p5root, "--smoke-screenshots", $shots, "--smoke-out", $resultPath)
           $p = Start-Process $exe -ArgumentList $smokeArgs -PassThru
           if (-not $p.WaitForExit(1500000)) {
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
@@ -407,6 +490,14 @@ jobs:
           if (-not $r.p4UsbListOk) { throw "SMOKE FAIL: usb.list did not answer" }
           if (-not $r.p4SelfProtectionOk) { throw "SMOKE FAIL: self-protection status was '$($r.p4SelfProtectionStatus)', expected ok or baseline-created" }
           "PHASE 4: ransomware incident recorded (score=$($r.p4IncidentScore)), containment accounted $($r.p4FilesAccounted)/$($r.p4FilesCreated) files (zero deleted), downtime reconciliation quarantined the planted file (reconciled=$($r.p4ReconciledCount)), usb.list ok ($($r.p4UsbVolumes) volume(s)), self-protection=$($r.p4SelfProtectionStatus)"
+          if (-not $r.phase5Performed) { throw "SMOKE FAIL: the Phase 5 section did not run" }
+          if (-not $r.p5LiveOk) { throw "SMOKE FAIL: Phase 5 LIVE remediation failed (verification=$($r.p5LiveVerification), traces=$($r.p5LiveTraces), planActions=$($r.p5LivePlanActions)) - scan -> investigate -> plan -> consent -> execute -> remediated-verified/traces 0 did not hold end to end" }
+          if (-not $r.p5RollbackOk) { throw "SMOKE FAIL: Phase 5 rollback did not restore the Run value + scheduled task from the journal" }
+          if (-not $r.p5OfflineOk) { throw "SMOKE FAIL: Phase 5 OFFLINE-A remediation failed (verification=$($r.p5OfflineVerification), traces=$($r.p5OfflineTraces))" }
+          if (-not $r.p5OfflinePendingOk) { throw "SMOKE FAIL: Phase 5 OFFLINE-B pending-boot path failed (verification=$($r.p5OfflinePendingVerification)) - hive persistence must become pending-boot proposals and the honest state partially-remediated" }
+          if (-not $r.p5RecoveryVerifyOk) { throw "SMOKE FAIL: the recovery CLI did not verify its components on the installed tree" }
+          if (-not $r.p5TamperRefused) { throw "SMOKE FAIL: the recovery CLI ACCEPTED a byte-tampered engine copy - component verification is broken" }
+          "PHASE 5: live chain remediated-verified with traces 0 ($($r.p5LivePlanActions) plan actions), rollback restored persistence from the journal, offline-A remediated-verified traces 0, offline-B hive persistence became pending-boot proposals (state=$($r.p5OfflinePendingVerification)), recovery components verified and the tampered copy refused""
           if (-not $r.scanRunningCapturedMidScan) { throw "SMOKE FAIL: Scan Running screenshot was not captured mid-scan" }
           if (-not $r.quarantineItemPresent) { throw "SMOKE FAIL: the seeded EICAR was not quarantined by the real-time monitor" }
           if ($r.screenshots.Count -ne 9) { throw "SMOKE FAIL: expected 9 screenshots, got $($r.screenshots.Count)" }
@@ -454,7 +545,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: nova-clean-0.5.0-screenshots
+          name: nova-clean-0.6.0-screenshots
           path: |
             build/smoke/screenshots/**
             build/smoke/smoke-result.json
@@ -487,6 +578,12 @@ jobs:
         shell: pwsh
         run: |
           try {
+            # Phase 5 fixture hygiene: the rollback restored the planted
+            # Run value + task on purpose (that was the proof) — remove
+            # them now so the runner is left clean.
+            reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v NcP5Evil /f 2>$null | Out-Null
+            schtasks /delete /tn "NcP5EvilTask" /f 2>$null | Out-Null
+            try { Remove-MpPreference -ExclusionPath (Join-Path $PWD "build\smoke\phase5\live") -ErrorAction SilentlyContinue } catch { }
             $unins = Join-Path $env:ProgramFiles "NovaClean\unins000.exe"
             if (Test-Path $unins) {
               Start-Process $unins -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -PassThru | Out-Null
@@ -530,7 +627,7 @@ jobs:
           $tag = "${{ github.ref_name }}"
           $installer = Get-ChildItem build\release\NovaClean-Setup-*.exe | Select-Object -First 1
           if ($null -eq $installer) { throw "Installer exe not found in build\release" }
-          $notes = "NOVA Clean $tag - v0.5.0, the Phase 4 real-time protection release - UNSIGNED development build (no code-signing certificate). Verify downloads with SHA256SUMS.txt. Real-time protection is now LAYERED user-mode monitoring (still honestly labelled: no kernel driver, no minifilter, NO pre-execution or pre-write blocking): (1) file watching over every real user profile PLUS both Program Files trees and the common Startup folder; (2) process-start observation - new processes are observed and their executables scanned on sight from high-risk locations; (3) a persistence watch that polls the Run/RunOnce registry keys, reports additions/changes and scans their targets (report-only - it never edits the registry); (4) reconciliation sweeps every 5 minutes, after every watcher overflow, and at service start, so events lost to overflow or downtime are recovered LATE and counted, never silently absorbed - overflow, dropped and recovered-late counters are in health and on the Protection screen, and they survive restarts. The ransomware guard is now MULTI-SIGNAL scoring (rename bursts, write bursts, extension churn, sampled high-entropy writes, ransom-note artefacts, backup-file deletion, shadow-copy sabotage tools): an alert at score 40, containment at 70 with at least TWO distinct signals - the strongest single signal is worth 30, so no single heuristic can ever trigger containment. Containment is reactive and reversible: burst files are quarantined (hash-verified, restorable - NEVER deleted) and one confidently attributed process may be suspended; every incident is recorded with its signals, actions and recovery guidance. USB/removable protection: arrival detection, autorun.inf inspection, scan-on-connect (owner policy), and owner-invoked immunization (an autorun.inf directory at the volume root - defeats the classic autorun mechanism only, and NOVA Clean never deletes files from removable media on its own authority). Self-protection: the service verifies its own binaries, the engine, the desktop app and the definitions package against an HMAC-protected integrity baseline at every start; tampering is detected, logged and degrades health - nothing is hidden, and administrators can always recover or uninstall. Windows Security Center: NOVA Clean does NOT register as an antivirus with WSC (registration requires Microsoft's partner program and signed production binaries - see docs/SECURITY_CENTER.md), never disables Defender or the Firewall, and this release's gate verifies Defender's state is byte-identical before and after install. Phases 1-3 stand: IPC authorization tiers, the signed offline definitions DB (EICAR plus synthetic self-authored families ONLY - not real-world coverage, no competitive claim), and the full-system scanner with honest coverage reporting. This release passed the Rust engine gate (128 tests), the .NET service test gate (incl. new Phase 4 scoring/containment/USB/self-protection/reconciliation tests), and the expanded CI smoke gate on the Windows runner: install, Defender state unchanged, service Running, IPC liveness, all 9 screens at 1366x768, the Phase 3 fixture + full-scan proofs, a harmless ransomware SIMULATION (30 documents rewritten with random bytes and mass-renamed) that produced a real incident with every file accounted for afterwards - zero deleted - a service-restart downtime test (a file planted while the service was stopped was recovered late and quarantined), usb.list, self-protection verification, a real end-to-end EICAR scan, a real monitor quarantine, and a valid full-window screenshot of every screen (workflow artifact: nova-clean-0.5.0-screenshots)."
+          $notes = "NOVA Clean $tag - v0.6.0, the Phase 5 offline recovery and trusted remediation release - UNSIGNED development build (no code-signing certificate). Verify downloads with SHA256SUMS.txt. WHAT IS NEW: (1) PERSISTENCE INVESTIGATION - the service collects services, drivers, scheduled tasks, startup entries, registry Run/RunOnce, IFEO debuggers, AppInit, Winlogon shell values, hosts entries, Defender configuration and exclusions, and WMI persistence indicators, each as EVIDENCE with a classification (attributed-to-detection / suspicious-location / known-system-location / unattributed) and a written reason; nothing is condemned on presence alone. (2) TRUSTED REMEDIATION - the Rust total-clean engine is now wired into the shipped service: for a CONFIRMED detection it builds a trace map (files, processes, persistence, settings) and an ordered plan; heuristic-only detections are refused at proposal time and stay on the quarantine + owner-confirm path. Every plan executes only through the Phase 1 gate: owner consent to the exact plan, 15-minute expiry, single use, and identity re-verification of EVERY target at execution (the gate fails closed). Actions are journaled with backups before each change and roll back: services are stopped + disabled, never deleted; tasks are removed with their XML journaled; detected files are quarantined, never deleted, and are NOT auto-restored by rollback. (3) POST-CLEAN VERIFICATION - after execution the engine recounts traces and the service rescans: the result is stated as remediated-verified / remediated-unverified / partially-remediated / verification-incomplete, never an absolute eradication claim. (4) OFFLINE RECOVERY - a standalone recovery tool (NovaClean.Recovery.exe, in the recovery folder) plus a service offline path examine a NON-RUNNING Windows installation: it verifies its own components against a build-time SHA-256 manifest before running (a tampered copy is refused - proven in the gate), scans the target offline with the same signed definitions, investigates persistence from READ-ONLY registry hive parsing, and remediates files/tasks/startup entries into a hash-verified store on the target itself. Offline registry hives are NEVER edited: registry persistence found offline becomes a pending-boot proposal that the booted system must re-verify with FRESH owner consent. (5) SEVERE-COMPROMISE PATH - boot/security destruction signals (an attributed driver, disabled Defender/security services, a missing bootloader, widespread attributed persistence) make the product say plainly that in-place cleaning may not suffice and guide evidence preservation, trusted media and clean reinstall. HONEST LIMITS: bootable WinRE/USB media creation is DOCUMENTED in docs/RECOVERY.md, NOT automated by this Alpha build; the recovery trust chain is a build-generated hash manifest plus the self-protection baseline (development-grade key custody, as in Phase 2); definitions remain the Phase 2 seed (EICAR + synthetic self-authored families ONLY - no real-world coverage, no competitive claim); monitoring remains layered user-mode (no kernel driver/minifilter, no pre-execution blocking); NOVA Clean still does not register with Windows Security Center and never disables Defender (the gate verifies Defender state is unchanged by install). Phases 1-4 stand. This release passed the Rust engine gate (141 tests), the .NET test gate (222 tests incl. new Phase 5 hive-parser, classification, gate-recheck, offline-store and verification-state tests), and the expanded CI smoke gate: install, Defender unchanged, service Running, IPC liveness, all 9 screens, the Phase 3 fixture + full-scan proofs, the Phase 4 ransomware simulation + downtime reconciliation, and the new Phase 5 end-to-end proofs - a planted live persistence chain remediated to remediated-verified with traces remaining 0 and rolled back from its journal, offline target A remediated-verified, offline target B hive persistence converted to pending-boot proposals with the honest partially-remediated state, recovery components verified on the installed tree and a byte-tampered copy refused - plus a valid full-window screenshot of every screen (workflow artifact: nova-clean-0.6.0-screenshots)."
           gh release create $tag --title "NOVA Clean $tag" --notes $notes $installer.FullName build\release\SHA256SUMS.txt build\release\UNSIGNED.txt
           if ($LASTEXITCODE -ne 0) {
             gh release upload $tag $installer.FullName build\release\SHA256SUMS.txt build\release\UNSIGNED.txt --clobber
