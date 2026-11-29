@@ -1,6 +1,104 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 
 namespace NovaClean.Service;
+
+/// <summary>
+/// Trust verification for the cloudflared binary (P1-006). A binary is
+/// trusted ONLY when BOTH hold:
+///   1. its streamed SHA-256 exactly matches the expected hash in the
+///      sibling manifest (cloudflared.sha256, a text file containing the
+///      expected SHA-256 hex, installed by an admin), and
+///   2. it carries a valid Authenticode signature
+///      (X509Certificate.CreateFromSignedFile succeeds — an unsigned file
+///      is rejected outright).
+/// Any failure returns false with the precise reason; nothing is started.
+/// Exposed as a public static so tests can exercise it with a dummy exe.
+/// </summary>
+public static class CloudflaredTrust
+{
+    public static bool Verify(string exePath, string manifestPath, out string reason)
+    {
+        reason = "";
+        if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath))
+        {
+            reason = "cloudflared executable not found at " + exePath + ".";
+            return false;
+        }
+        if (string.IsNullOrWhiteSpace(manifestPath) || !File.Exists(manifestPath))
+        {
+            reason = "cloudflared verification manifest not found at " + manifestPath +
+                     ". An admin must install the approved SHA-256 manifest (cloudflared.sha256) next to the executable before the tunnel can start.";
+            return false;
+        }
+
+        string expected = ReadExpectedHash(manifestPath);
+        if (expected.Length == 0)
+        {
+            reason = "cloudflared verification manifest at " + manifestPath + " contains no SHA-256 hash.";
+            return false;
+        }
+
+        string actual;
+        try
+        {
+            using var stream = new FileStream(exePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var sha = SHA256.Create();
+            actual = Convert.ToHexString(sha.ComputeHash(stream)).ToLowerInvariant();
+        }
+        catch (Exception ex)
+        {
+            reason = "Could not hash cloudflared at " + exePath + ": " + ex.Message;
+            return false;
+        }
+        if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
+        {
+            reason = "cloudflared SHA-256 mismatch: expected " + expected + " (manifest), actual " + actual +
+                     ". The binary does not match the admin-approved hash; refusing to start it.";
+            return false;
+        }
+
+        try
+        {
+            // Throws for an unsigned (or corrupt-signature) file.
+            using var cert = X509Certificate.CreateFromSignedFile(exePath);
+            if (cert == null)
+            {
+                reason = "cloudflared at " + exePath + " has no Authenticode signature; refusing to start an unsigned binary.";
+                return false;
+            }
+        }
+        catch (Exception ex)
+        {
+            reason = "cloudflared at " + exePath + " is not Authenticode-signed (" + ex.Message + "); refusing to start it.";
+            return false;
+        }
+
+        reason = "cloudflared verified: SHA-256 matches the admin manifest and the binary is Authenticode-signed.";
+        return true;
+    }
+
+    private static string ReadExpectedHash(string manifestPath)
+    {
+        try
+        {
+            string text = File.ReadAllText(manifestPath);
+            foreach (string token in text.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string t = token.Trim();
+                if (t.Length == 64)
+                {
+                    bool hex = true;
+                    foreach (char c in t) if (!Uri.IsHexDigit(c)) { hex = false; break; }
+                    if (hex) return t.ToLowerInvariant();
+                }
+            }
+        }
+        catch (Exception) { }
+        return "";
+    }
+}
 
 /// <summary>
 /// Cloudflare tunnel supervisor (Phase 9 tunnel milestone).
@@ -16,32 +114,47 @@ namespace NovaClean.Service;
 /// The tunnel process runs ONLY when ALL hold: Agent Access enabled,
 /// tunnel enabled in settings, kill switch off. Prerequisites, checked
 /// honestly and reported verbatim in the status detail:
-///   1. cloudflared binary — searched in the app folder's cloudflared\
-///      subfolder (the installer's optional component), then the service
-///      data dir's tunnel\ folder, then PATH.
+///   1. cloudflared binary — ONLY &lt;app dir&gt;\cloudflared\cloudflared.exe
+///      (P1-006: the service data dir and PATH are never searched — both are
+///      writable by non-admins and this process runs as LocalSystem), and it
+///      must pass CloudflaredTrust.Verify (admin-installed SHA-256 manifest
+///      + Authenticode signature) before EVERY launch.
 ///   2. tunnel configuration — config.yml in the service data dir's
 ///      tunnel\ folder, created by the owner at install time; it names the
 ///      tunnel, its credentials file and the ingress rule forwarding
 ///      win-agt.novamail.store to http://127.0.0.1:47821.
 /// Missing prerequisites → state "not-configured" with the precise reason;
-/// the supervisor never pretends a tunnel exists.
+/// verification failure → "failed" with the reason; both are audit-logged.
+/// The supervisor never pretends a tunnel exists.
 ///
-/// State values: disabled | not-configured | starting | running | failed |
-/// stopped. "running" means the cloudflared process is alive under our
-/// supervision — the supervisor does not claim edge reachability it has
-/// not measured.
+/// State values (P1-013): stopped | process-running | connected | failed |
+/// not-configured. "connected" is set ONLY after cloudflared's own output
+/// reports "Registered tunnel connection"; until then a live process is
+/// merely "process-running". Both output streams are drained asynchronously
+/// into the bounded tunnel log (cloudflared.log) so the child can never
+/// block on a full pipe buffer, and unexpected exits are restarted inside
+/// the supervisor on a timer — at most 3 restarts per 10 minutes — without
+/// waiting for a settings change.
 /// </summary>
 public sealed class TunnelSupervisor
 {
+    private const int MaxLogLineChars = 512;
+    private const long MaxLogBytes = 5L * 1024 * 1024;
+    private static readonly TimeSpan RestartDelay = TimeSpan.FromSeconds(5);
+
     private readonly string _dataDir;
     private readonly string _appDir;
     private readonly AgentAuditLog _audit;
     private readonly object _lock = new object();
+    private readonly object _logLock = new object();
     private Process? _process;
-    private string _state = "disabled";
+    private string _state = "stopped";
     private string _detail = "Tunnel is disabled in settings.";
     private int _restartCount;
     private DateTimeOffset _windowStart = DateTimeOffset.UtcNow;
+    private Timer? _restartTimer;
+    private bool _wanted;
+    private string _hostname = "";
 
     public TunnelSupervisor(string dataDir, AgentAuditLog audit)
     {
@@ -52,31 +165,19 @@ public sealed class TunnelSupervisor
 
     public string State { get { lock (_lock) { return _state; } } }
     public string Detail { get { lock (_lock) { return _detail; } } }
-    public bool IsRunning { get { lock (_lock) { return _state == "running" && _process is { HasExited: false }; } } }
+    public bool IsRunning { get { lock (_lock) { return (_state == "process-running" || _state == "connected") && _process is { HasExited: false }; } } }
 
     private string TunnelDir => Path.Combine(_dataDir, "tunnel");
     private string ConfigPath => Path.Combine(TunnelDir, "config.yml");
+    private string LogPath => Path.Combine(TunnelDir, "cloudflared.log");
+    private string CloudflaredDir => Path.Combine(_appDir, "cloudflared");
+    private string CloudflaredPath => Path.Combine(CloudflaredDir, "cloudflared.exe");
+    private string ManifestPath => Path.Combine(CloudflaredDir, "cloudflared.sha256");
 
+    /// <summary>The ONLY candidate location (P1-006): the application directory. No data-dir candidate, no PATH search.</summary>
     private string? FindCloudflared()
     {
-        string[] candidates =
-        {
-            Path.Combine(_appDir, "cloudflared", "cloudflared.exe"),
-            Path.Combine(TunnelDir, "cloudflared.exe")
-        };
-        foreach (string c in candidates)
-            if (File.Exists(c)) return c;
-        string? pathEnv = Environment.GetEnvironmentVariable("PATH");
-        if (pathEnv != null)
-        {
-            foreach (string dir in pathEnv.Split(Path.PathSeparator))
-            {
-                if (string.IsNullOrWhiteSpace(dir)) continue;
-                string c = Path.Combine(dir.Trim(), "cloudflared.exe");
-                if (File.Exists(c)) return c;
-            }
-        }
-        return null;
+        return File.Exists(CloudflaredPath) ? CloudflaredPath : null;
     }
 
     /// <summary>Reconciles the process with the owner's settings. Safe to call on every settings change.</summary>
@@ -84,22 +185,23 @@ public sealed class TunnelSupervisor
     {
         lock (_lock)
         {
-            bool wanted = accessEnabled && tunnelEnabled && !killSwitchEngaged;
-            if (!wanted)
+            _wanted = accessEnabled && tunnelEnabled && !killSwitchEngaged;
+            _hostname = hostname;
+            if (!_wanted)
             {
-                StopLocked(tunnelEnabled ? "stopped" : "disabled",
+                StopLocked("stopped",
                     killSwitchEngaged ? "Kill switch engaged — tunnel stopped."
                     : tunnelEnabled ? "Agent Access is off — tunnel stopped."
                     : "Tunnel is disabled in settings.");
                 return;
             }
-            if (_process is { HasExited: false }) { _state = "running"; return; }
+            if (_process is { HasExited: false }) return; // already running; keep its honest state
 
             string? binary = FindCloudflared();
             if (binary == null)
             {
                 _state = "not-configured";
-                _detail = "cloudflared is not installed. It is an optional installer component (never bundled); install it and place the tunnel config in the service data folder, then toggle the tunnel off and on.";
+                _detail = "cloudflared is not installed at " + CloudflaredPath + ". It is an optional installer component (never bundled); install it there with its cloudflared.sha256 verification manifest, place the tunnel config in the service data folder, then toggle the tunnel off and on.";
                 return;
             }
             if (!File.Exists(ConfigPath))
@@ -114,9 +216,16 @@ public sealed class TunnelSupervisor
 
     private void StartLocked(string binary, string hostname)
     {
+        // Verify BEFORE every launch (P1-006): admin manifest hash + Authenticode.
+        if (!CloudflaredTrust.Verify(binary, ManifestPath, out string reason))
+        {
+            _state = File.Exists(ManifestPath) ? "failed" : "not-configured";
+            _detail = "cloudflared verification failed: " + reason;
+            _audit.Append("denied", "SYSTEM", "/agent/tunnel", _detail);
+            return;
+        }
         try
         {
-            _state = "starting";
             var psi = new ProcessStartInfo
             {
                 FileName = binary,
@@ -134,13 +243,18 @@ public sealed class TunnelSupervisor
                 _detail = "cloudflared failed to start (no process).";
                 return;
             }
+            // Drain BOTH streams asynchronously (P1-013): an undrained pipe
+            // buffer fills and silently stalls the child.
+            _process.OutputDataReceived += OnCloudflaredOutput;
+            _process.ErrorDataReceived += OnCloudflaredOutput;
+            _process.BeginOutputReadLine();
+            _process.BeginErrorReadLine();
             _process.EnableRaisingEvents = true;
             _process.Exited += OnProcessExited;
-            _state = "running";
-            _detail = "cloudflared is running under service supervision; public hostname " + hostname +
-                      " (DNS + tunnel credentials are install-time owner setup; process liveness is what this state reports).";
+            _state = "process-running";
+            _detail = "cloudflared process is running under service supervision; waiting for it to register a tunnel connection for " + hostname + ".";
             _audit.Append("allowed", "SYSTEM", "/agent/tunnel",
-                "cloudflared started for hostname " + hostname + ".");
+                "cloudflared started (verified hash + signature) for hostname " + hostname + ".");
         }
         catch (Exception ex)
         {
@@ -150,15 +264,54 @@ public sealed class TunnelSupervisor
         }
     }
 
+    private void OnCloudflaredOutput(object sender, DataReceivedEventArgs e)
+    {
+        if (e.Data == null) return;
+        string line = e.Data.Length > MaxLogLineChars ? e.Data.Substring(0, MaxLogLineChars) : e.Data;
+        AppendTunnelLog(line);
+        // cloudflared's own connectivity signal: only now may we say "connected".
+        if (line.Contains("Registered tunnel connection", StringComparison.Ordinal))
+        {
+            lock (_lock)
+            {
+                if (_state == "process-running")
+                {
+                    _state = "connected";
+                    _detail = "cloudflared registered a tunnel connection for " + _hostname + " -> http://127.0.0.1:" + AgentApiServer.Port + ".";
+                    _audit.Append("allowed", "SYSTEM", "/agent/tunnel", "Tunnel connection registered for hostname " + _hostname + ".");
+                }
+            }
+        }
+    }
+
+    private void AppendTunnelLog(string line)
+    {
+        lock (_logLock)
+        {
+            try
+            {
+                Directory.CreateDirectory(TunnelDir);
+                var info = new FileInfo(LogPath);
+                if (info.Exists && info.Length > MaxLogBytes) File.Delete(LogPath); // bounded: restart the log rather than grow forever
+                File.AppendAllText(LogPath, DateTimeOffset.UtcNow.ToString("o") + " " + line + "\n");
+            }
+            catch (Exception) { /* logging must never take the supervisor down */ }
+        }
+    }
+
     private void OnProcessExited(object? sender, EventArgs e)
     {
         lock (_lock)
         {
-            if (_state == "stopped" || _state == "disabled") return; // intentional stop
-            // Bounded auto-restart: at most 3 restarts per 10-minute window.
+            if (!_wanted || _state == "stopped") return; // intentional stop
+            // Bounded auto-restart: at most 3 restarts per 10-minute window,
+            // driven by the supervisor's own timer (P1-013) — no settings
+            // change is needed for the tunnel to heal.
             var now = DateTimeOffset.UtcNow;
             if (now - _windowStart > TimeSpan.FromMinutes(10)) { _windowStart = now; _restartCount = 0; }
             _restartCount++;
+            try { _process?.Dispose(); } catch (Exception) { }
+            _process = null;
             if (_restartCount > 3)
             {
                 _state = "failed";
@@ -167,10 +320,36 @@ public sealed class TunnelSupervisor
                 return;
             }
             _state = "failed";
-            _detail = "cloudflared exited unexpectedly; it will be restarted on the next settings reconcile (restart " + _restartCount + " of 3 used).";
+            _detail = "cloudflared exited unexpectedly; the supervisor will restart it in " + (int)RestartDelay.TotalSeconds +
+                      " seconds (restart " + _restartCount + " of 3 in this window).";
             _audit.Append("denied", "SYSTEM", "/agent/tunnel", _detail);
-            try { _process?.Dispose(); } catch (Exception) { }
-            _process = null;
+            _restartTimer?.Dispose();
+            _restartTimer = new Timer(RestartTick, null, RestartDelay, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    private void RestartTick(object? state)
+    {
+        lock (_lock)
+        {
+            _restartTimer?.Dispose();
+            _restartTimer = null;
+            if (!_wanted || _state == "stopped") return;
+            if (_process is { HasExited: false }) return;
+            string? binary = FindCloudflared();
+            if (binary == null)
+            {
+                _state = "not-configured";
+                _detail = "cloudflared is not installed at " + CloudflaredPath + ".";
+                return;
+            }
+            if (!File.Exists(ConfigPath))
+            {
+                _state = "not-configured";
+                _detail = "No tunnel config found at " + ConfigPath + ".";
+                return;
+            }
+            StartLocked(binary, _hostname);
         }
     }
 
@@ -181,6 +360,8 @@ public sealed class TunnelSupervisor
 
     private void StopLocked(string state, string detail)
     {
+        _restartTimer?.Dispose();
+        _restartTimer = null;
         try
         {
             if (_process is { HasExited: false }) _process.Kill(entireProcessTree: true);
