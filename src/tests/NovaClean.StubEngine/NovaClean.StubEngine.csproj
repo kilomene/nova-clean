@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Tiny stand-in for nova-clean-engine.exe, used ONLY by the service
+         tests (EngineBridgeTimeoutTests). It is never shipped: the test
+         project copies its output next to the tests and renames the apphost
+         to nova-clean-engine.exe inside a temp service dir, which is one of
+         the candidate paths EngineBridge resolves. Behaviour is selected
+         with the NOVACLEAN_STUB_MODE environment variable (see Program.cs).
+         Framework-dependent on purpose: the renamed apphost + dll +
+         runtimeconfig.json trio is copied as a set. -->
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>NovaClean.StubEngine</RootNamespace>
+    <!-- The assembly name IS the engine file name on purpose: a .NET
+         apphost has its target dll name embedded at build time, so a
+         renamed apphost still launches the ORIGINAL dll name. Building
+         the stub as "nova-clean-engine" makes its output set
+         (nova-clean-engine.exe/.dll/.deps.json/.runtimeconfig.json)
+         directly installable as the engine binary EngineBridge resolves,
+         with no renaming anywhere. -->
+    <AssemblyName>nova-clean-engine</AssemblyName>
+  </PropertyGroup>
+</Project>
