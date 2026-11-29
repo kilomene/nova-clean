@@ -12,10 +12,22 @@ public sealed class ScanCenterViewModel : ViewModelBase
     private string _lastScanDetail = "";
     public string LastScanDetail { get => _lastScanDetail; private set => Set(ref _lastScanDetail, value); }
 
+    private string _coverageDetail = "";
+    public string CoverageDetail { get => _coverageDetail; private set => Set(ref _coverageDetail, value); }
+
+    private string _interruptedScanText = "";
+    public string InterruptedScanText { get => _interruptedScanText; private set => Set(ref _interruptedScanText, value); }
+
+    private bool _hasInterruptedScan;
+    public bool HasInterruptedScan { get => _hasInterruptedScan; private set => Set(ref _hasInterruptedScan, value); }
+
+    private string? _interruptedScanMode;
+
     public AsyncRelayCommand QuickScanCommand { get; }
     public AsyncRelayCommand FullScanCommand { get; }
     public AsyncRelayCommand CustomScanCommand { get; }
     public AsyncRelayCommand CancelCommand { get; }
+    public AsyncRelayCommand ResumeScanCommand { get; }
     public RelayCommand AddPathCommand { get; }
     public RelayCommand RemovePathCommand { get; }
 
@@ -28,6 +40,7 @@ public sealed class ScanCenterViewModel : ViewModelBase
         FullScanCommand = new AsyncRelayCommand(delegate { return StartAsync("full"); }, OnError);
         CustomScanCommand = new AsyncRelayCommand(delegate { return StartAsync("custom"); }, OnError);
         CancelCommand = new AsyncRelayCommand(delegate (object? _) { return CancelAsync(); }, OnError);
+        ResumeScanCommand = new AsyncRelayCommand(delegate (object? _) { return ResumeAsync(); }, OnError);
         AddPathCommand = new RelayCommand(delegate
         {
             string? folder = PickFolder?.Invoke();
@@ -50,6 +63,12 @@ public sealed class ScanCenterViewModel : ViewModelBase
                 : s.Message + " Files scanned: " + s.FilesScanned +
                   (s.FilesTotal > 0 ? " of " + s.FilesTotal : "") +
                   ". Detections: " + s.Detections.Length + ".";
+            CoverageDetail = s.Coverage == null ? "" : CoverageText.Full(s.Coverage);
+            HasInterruptedScan = s.InterruptedScanAvailable;
+            _interruptedScanMode = s.InterruptedScanMode;
+            InterruptedScanText = s.InterruptedScanAvailable
+                ? (s.InterruptedScanDetail ?? "An earlier scan was interrupted and can be resumed.")
+                : "";
         });
         if (IsOffline) { ScanState = "Scan state unavailable — service offline."; LastScanDetail = ""; }
         if (IsPreview) { ScanState = "Scan state: idle (SAMPLE)"; LastScanDetail = "Last scan: completed (quick) — 12,480 file(s), 1 detection(s). (SAMPLE)"; }
@@ -73,6 +92,21 @@ public sealed class ScanCenterViewModel : ViewModelBase
         });
         if (ok) AppServices.Navigate("ScanRunning");
         else if (IsPreview) StatusMessage = "DESIGN PREVIEW — a scan cannot be started without the service.";
+    }
+
+    private async Task ResumeAsync()
+    {
+        string mode = _interruptedScanMode ?? "";
+        if (mode.Length == 0)
+        {
+            StatusMessage = "The interrupted scan's mode is unknown; start a fresh scan instead.";
+            return;
+        }
+        bool ok = await TryServiceAsync(async delegate
+        {
+            await Client.StartScanAsync(mode, null, resume: true);
+        });
+        if (ok) AppServices.Navigate("ScanRunning");
     }
 
     private async Task CancelAsync()
