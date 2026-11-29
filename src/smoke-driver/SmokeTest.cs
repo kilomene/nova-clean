@@ -413,16 +413,22 @@ public static class SmokeTest
                 {
                     await client.StartScanAsync("full", null);
                     Progress("phase3 full scan started");
-                    var fsDeadline = DateTime.UtcNow.AddSeconds(150);
+                    // Enumerating whole volumes takes minutes on a real
+                    // machine; totals are published per volume as each
+                    // root's enumeration completes. Wait for the first
+                    // volume's total to land (or the scan to end).
+                    var fsDeadline = DateTime.UtcNow.AddSeconds(420);
                     ScanStatusResult? fsStatus = null;
+                    long maxTotal = 0;
                     while (DateTime.UtcNow < fsDeadline)
                     {
                         fsStatus = await client.ScanStatusAsync();
+                        if (fsStatus.FilesTotal > maxTotal) maxTotal = fsStatus.FilesTotal;
                         if (fsStatus.State != "running") break;
                         if (fsStatus.FilesTotal > 1000) break;
                         await Task.Delay(500);
                     }
-                    result.P3FullScanFilesTotal = fsStatus?.FilesTotal ?? 0;
+                    result.P3FullScanFilesTotal = maxTotal;
                     if (fsStatus != null && fsStatus.State == "running")
                     {
                         await client.CancelScanAsync();
