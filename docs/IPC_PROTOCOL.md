@@ -8,10 +8,10 @@ library; there is no second copy of the constants anywhere.
 
 - Windows named pipe: **`NovaClean.Service.v1`**
 - Direction: bidirectional byte stream. One request frame → one response frame.
-- Session policy: **one client session at a time**. The server accept loop is
-  strictly sequential; a second concurrent connection waits in the pipe
-  backlog until the first session closes. Privileged operations are never
-  interleaved between two UI sessions.
+- Session policy: **up to 4 concurrent pipe instances**. A session that
+  produces no complete framed message for **60 seconds** is dropped.
+  Dispatch execution is serialized server-side, so concurrent sessions
+  cannot interleave privileged operations.
 
 ## Framing
 
@@ -45,7 +45,8 @@ Response:
 ```
 
 Error codes: `unknown_command`, `invalid_request`, `message_too_large`,
-`invalid_field`, `not_found`, `conflict`, `engine_unavailable`, `internal_error`.
+`invalid_field`, `not_found`, `conflict`, `engine_unavailable`, `internal_error`,
+`forbidden` (client authenticated but not authorized for a privileged command).
 
 ## Command table (fixed set — nothing else exists)
 
@@ -84,16 +85,32 @@ Error codes: `unknown_command`, `invalid_request`, `message_too_large`,
 
 ## Security model
 
-- **The pipe ACL is the authorization boundary.** The server creates the pipe
-  with a `PipeSecurity` granting `FullControl` to `SYSTEM` and
-  `Administrators`, and `ReadWrite` to **Authenticated Users**. The desktop
-  UI runs as the logged-on user — not as the service account — so the
-  interactive user must hold pipe access or the UI can never connect
-  (v0.1.1 granted only the service's own account and the owner's UI was
-  denied on every screen; fixed in v0.1.2). Anonymous/unauthenticated
-  principals get nothing: an authenticated local session is required to open
-  the pipe at all, and once connected, the fixed command set + total
-  validation below is the boundary on what any client can do.
+- **The pipe ACL is the connect gate; per-command authorization is enforced
+  in dispatch.** The server creates the pipe with a `PipeSecurity` granting
+  `FullControl` to `SYSTEM` and `Administrators`, and `ReadWrite` to
+  **Authenticated Users**. The desktop UI runs as the logged-on user — not
+  as the service account — so the interactive user must hold pipe access or
+  the UI can never connect (v0.1.1 granted only the service's own account
+  and the owner's UI was denied on every screen; fixed in v0.1.2).
+  Anonymous/unauthenticated principals get nothing: an authenticated local
+  session is required to open the pipe at all.
+- **Client identity check + two-tier authorization (in `Dispatch`, via
+  `PipeAuthorization`).** At session start the server snapshots the client's
+  identity by pipe impersonation (`RunAsClient` → `WindowsIdentity`: user
+  SID, SYSTEM flag, Administrators membership) and obtains the client
+  process id (`GetNamedPipeClientProcessId`); a session whose client
+  process id cannot be obtained is rejected outright (that is the signature
+  of a non-local/remote pipe client). Commands then split into two tiers:
+  **read-only** (`health`, `scan.status`, `quarantine.list`, `events.list`,
+  `settings.get`, `agent.status`) — any authenticated local identity; and
+  **privileged** (`settings.set`, `scan.start`, `scan.cancel`,
+  `quarantine.restore`, `quarantine.delete`, `updates.check`,
+  `agent.consent`, `agent.killswitch`, `agent.rotateToken`, `agent.audit`)
+  — only SYSTEM, Administrators, or the specific owner SID the installer
+  recorded in `%ProgramData%\NovaClean\owner.sid`. If the client identity
+  cannot be verified, nothing is allowed. Denials return `forbidden` with
+  "This command requires the PC owner or an administrator." Every
+  privileged call — allowed and denied — is audit-logged with the client SID.
 - **No arbitrary anything.** There is no exec command, no arbitrary file
   read/write/delete. Quarantine operations take an opaque id that is resolved
   inside the quarantine store (files are stored under the id itself, so a
