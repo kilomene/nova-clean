@@ -451,7 +451,10 @@ impl QuarantineStore {
         if let Ok(meta) = std::fs::metadata(&stored_path) {
             let zeros = vec![0u8; meta.len() as usize];
             std::fs::write(&stored_path, &zeros)?;
-            if let Ok(f) = std::fs::File::open(&stored_path) {
+            // Writable open: FlushFileBuffers/sync_all on a read-only
+            // handle fails on Windows (see defdb.rs) — this flush is
+            // best-effort by design, but it should actually happen.
+            if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&stored_path) {
                 let _ = f.sync_all();
             }
             std::fs::remove_file(&stored_path)?;
