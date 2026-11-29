@@ -97,7 +97,7 @@ public sealed class AgentApiServer
                 }
                 catch (Exception ex)
                 {
-                    _audit.Append("denied", context.Request.HttpMethod, context.Request.Url?.AbsolutePath ?? "",
+                    _audit.AppendOperation("", "anonymous", "none", "denied", context.Request.HttpMethod, context.Request.Url?.AbsolutePath ?? "",
                         "Unhandled handler error: " + ex.Message);
                     TryWrite(context, 500, ErrorJson("internal_error", "Internal error."));
                 }
@@ -112,11 +112,19 @@ public sealed class AgentApiServer
         string method = request.HttpMethod;
         string path = request.Url?.AbsolutePath ?? "";
         string endpoint = request.RemoteEndPoint?.ToString() ?? "unknown";
+        var ctx = new OpContext
+        {
+            OperationId = IsValidOperationId(request.Headers["X-Nova-Operation-Id"])
+                ? request.Headers["X-Nova-Operation-Id"]!
+                : Guid.NewGuid().ToString("N"),
+            Permission = PermissionFor(method, path)
+        };
+        try { context.Response.AddHeader("X-Nova-Operation-Id", ctx.OperationId); } catch (Exception) { }
 
         // Rate-limit lockout applies to every route, pairing included.
         if (_rateLimiter.IsLockedOut(endpoint))
         {
-            _audit.Append("denied", method, path, "Rate limit: endpoint " + endpoint + " is locked out after repeated failed auth/pair attempts.");
+            _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "denied", method, path, "Rate limit: endpoint " + endpoint + " is locked out after repeated failed auth/pair attempts.");
             TryWrite(context, 429, ErrorJson("rate_limited", "Too many failed authentication attempts. Try again later."));
             return;
         }
@@ -129,7 +137,7 @@ public sealed class AgentApiServer
             string? raw = await ReadBodyCappedAsync(context, ct).ConfigureAwait(false);
             if (raw == null)
             {
-                _audit.Append("denied", method, path, "Request body exceeded the 64 KiB cap or the request timed out; rejected before buffering.");
+                _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "denied", method, path, "Request body exceeded the 64 KiB cap or the request timed out; rejected before buffering.");
                 TryWrite(context, 413, ErrorJson("body_too_large", "Request body exceeds the 64 KiB limit."));
                 return;
             }
@@ -148,7 +156,7 @@ public sealed class AgentApiServer
             // and receives a 24-hour session token. Every attempt audited.
             if (method == "POST" && path == "/agent/pair")
             {
-                HandlePair(context, method, path, endpoint, body);
+                HandlePair(context, method, path, endpoint, body, ctx);
                 return;
             }
 
@@ -158,20 +166,21 @@ public sealed class AgentApiServer
             string? presented = null;
             if (auth != null && auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
                 presented = auth.Substring("Bearer ".Length).Trim();
-            if (!_core.Sessions.Validate(presented))
+            if (!_core.Sessions.TryValidate(presented, out string identity))
             {
                 bool lockedNow = _rateLimiter.RecordFailure(endpoint);
-                _audit.Append("denied", method, path, "Missing or invalid session token." +
+                _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "denied", method, path, "Missing or invalid session token." +
                     (lockedNow ? " Endpoint " + endpoint + " locked out for 10 minutes after repeated failures." : ""));
                 TryWrite(context, 401, ErrorJson("unauthorized", "A valid paired session token is required. The install token only authenticates POST /agent/pair."));
                 return;
             }
+            ctx.Identity = identity;
 
-            Route(context, method, path, body);
+            Route(context, method, path, body, ctx);
         }
         catch (Exception ex)
         {
-            _audit.Append("denied", method, path, "Handler error: " + ex.Message);
+            _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "denied", method, path, "Handler error: " + ex.Message);
             TryWrite(context, 500, ErrorJson("internal_error", "Internal error."));
         }
         finally { body?.Dispose(); }
@@ -206,31 +215,66 @@ public sealed class AgentApiServer
         catch (Exception) { return null; }
     }
 
-    private void Route(HttpListenerContext context, string method, string path, JsonDocument? body)
+    private void Route(HttpListenerContext context, string method, string path, JsonDocument? body, OpContext ctx)
     {
         switch (method + " " + path)
         {
             case "GET /agent/health":
-                _audit.Append("allowed", method, path, "Health report served.");
+                _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "allowed", method, path, "Health report served.");
                 TryWrite(context, 200, JsonSerializer.SerializeToUtf8Bytes(_core.BuildHealth(), JsonOptions.Default));
                 break;
 
             case "POST /agent/scan":
-                try
                 {
-                    var status = _core.Scans.Start("full", null); // deep clean = full scan
-                    _audit.Append("allowed", method, path, "Deep scan (full) started.");
-                    TryWrite(context, 200, JsonSerializer.SerializeToUtf8Bytes(status, JsonOptions.Default));
+                    // Phase 7 section 3/4: the scan request is VALIDATED.
+                    // mode is quick | full | custom (default full, the
+                    // historical deep clean); custom requires a bounded
+                    // paths array and hands it to the same ScanManager
+                    // rules the local UI uses (max 32 paths, real
+                    // directories only). Anything else is refused and
+                    // audited, and nothing starts.
+                    string mode = GetStringField(body, "mode") ?? "full";
+                    string[]? scanPaths = null;
+                    string? scanError = null;
+                    if (mode != "quick" && mode != "full" && mode != "custom")
+                        scanError = "mode must be \"quick\", \"full\" or \"custom\".";
+                    else if (mode == "custom")
+                    {
+                        var list = GetStringArrayField(body, "paths");
+                        if (list == null || list.Length == 0 || list.Length > Protocol.MaxCustomPaths ||
+                            list.Any(s => string.IsNullOrWhiteSpace(s) || s.Length > 512))
+                            scanError = "custom mode requires a 'paths' array of 1.." + Protocol.MaxCustomPaths + " non-empty paths (max 512 chars each).";
+                        else scanPaths = list;
+                    }
+                    else if (GetStringArrayField(body, "paths") is { Length: > 0 })
+                        scanError = "paths may only be supplied with mode \"custom\".";
+                    if (scanError != null)
+                    {
+                        _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "denied", method, path, "Scan request refused validation: " + scanError);
+                        TryWrite(context, 400, ErrorJson("invalid_request", scanError));
+                        break;
+                    }
+                    try
+                    {
+                        var status = _core.Scans.Start(mode, scanPaths);
+                        _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "allowed", method, path, "Scan started (mode " + mode + ") by operation " + ctx.OperationId + ".");
+                        TryWrite(context, 200, JsonSerializer.SerializeToUtf8Bytes(status, JsonOptions.Default));
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "refused", method, path, ex.Message);
+                        TryWrite(context, 409, ErrorJson("conflict", ex.Message));
+                    }
+                    catch (ArgumentException ex)
+                    {
+                        _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "denied", method, path, "Scan request refused: " + ex.Message);
+                        TryWrite(context, 400, ErrorJson("invalid_request", ex.Message));
+                    }
+                    break;
                 }
-                catch (InvalidOperationException ex)
-                {
-                    _audit.Append("refused", method, path, ex.Message);
-                    TryWrite(context, 409, ErrorJson("conflict", ex.Message));
-                }
-                break;
 
             case "GET /agent/scan/status":
-                _audit.Append("allowed", method, path, "Scan status served.");
+                _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "allowed", method, path, "Scan status served.");
                 TryWrite(context, 200, JsonSerializer.SerializeToUtf8Bytes(_core.Scans.Status, JsonOptions.Default));
                 break;
 
@@ -244,7 +288,7 @@ public sealed class AgentApiServer
                         { "traces", traces },
                         { "note", "Trace map from the most recent scan. Empty when the last scan found nothing or no scan has run." }
                     };
-                    _audit.Append("allowed", method, path, "Trace map served (" + traces.Length + " trace(s)).");
+                    _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "allowed", method, path, "Trace map served (" + traces.Length + " trace(s)).");
                     TryWrite(context, 200, JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions.Default));
                     break;
                 }
@@ -252,17 +296,95 @@ public sealed class AgentApiServer
             case "POST /agent/remediation/propose":
                 {
                     var plan = _core.Gate.Propose(_core.Scans.Status.Detections);
-                    _audit.Append("allowed", method, path, "Remediation plan proposed: " + plan.PlanId + " (" + plan.Actions.Length + " action(s)).");
+                    _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "allowed", method, path, "Remediation plan proposed: " + plan.PlanId + " (" + plan.Actions.Length + " action(s)).");
                     TryWrite(context, 200, JsonSerializer.SerializeToUtf8Bytes(PlanPayload(plan), JsonOptions.Default));
                     break;
                 }
 
+            case "POST /agent/investigate":
+                {
+                    // Phase 7 section 3: evidence collection + persistence
+                    // analysis through the real Phase 5 investigation path
+                    // (live persistence collection, detection attribution,
+                    // security findings). Read-only: it changes nothing.
+                    try
+                    {
+                        var investigation = _core.Remediation.InvestigateLive();
+                        _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "allowed", method, path, "Persistence investigation served: " + investigation.TotalEntries +
+                            " entries, " + investigation.AttributedCount + " attributed to detections, assessment " + investigation.SevereAssessment + ".");
+                        TryWrite(context, 200, JsonSerializer.SerializeToUtf8Bytes(investigation, JsonOptions.Default));
+                    }
+                    catch (Exception ex)
+                    {
+                        _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "denied", method, path, "Investigation failed: " + ex.Message);
+                        TryWrite(context, 500, ErrorJson("internal_error", "Investigation failed: " + ex.Message));
+                    }
+                    break;
+                }
+
+            case "POST /agent/remediation/plan":
+                {
+                    // Phase 7 section 3: a full remediation plan for one
+                    // of the last scan's detections, built by the Phase 5
+                    // remediation service (engine trace map, persistence
+                    // attribution, hash bound identities). Proposing
+                    // changes nothing; execution still needs owner
+                    // consent for THIS plan id.
+                    string? detectionPath = GetStringField(body, "detectionPath");
+                    if (string.IsNullOrWhiteSpace(detectionPath))
+                    {
+                        _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "denied", method, path, "Remediation plan request missing detectionPath.");
+                        TryWrite(context, 400, ErrorJson("invalid_request", "Body must be JSON with a 'detectionPath' field naming one of the last scan's detections."));
+                        break;
+                    }
+                    try
+                    {
+                        var plan = _core.Remediation.ProposeLivePlan(detectionPath);
+                        _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "allowed", method, path, "Remediation plan proposed: " + plan.PlanId + " (" + plan.Actions.Length + " action(s)) for " + detectionPath + ". Execution requires owner consent.");
+                        TryWrite(context, 200, JsonSerializer.SerializeToUtf8Bytes(PlanPayload(plan), JsonOptions.Default));
+                    }
+                    catch (ArgumentException ex)
+                    {
+                        _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "refused", method, path, "Remediation plan refused: " + ex.Message);
+                        TryWrite(context, 404, ErrorJson("not_found", ex.Message));
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "refused", method, path, "Remediation plan refused: " + ex.Message);
+                        TryWrite(context, 409, ErrorJson("conflict", ex.Message));
+                    }
+                    break;
+                }
+
+            case "POST /agent/report":
+                {
+                    // Phase 7 section 3: the agent's report — assembled
+                    // ONLY from live service state (health, scan status,
+                    // agent status, remediation status). It claims
+                    // exactly what the service reports, nothing more.
+                    var report = new Dictionary<string, object>
+                    {
+                        { "operationId", ctx.OperationId },
+                        { "identity", ctx.Identity },
+                        { "generatedAtUtc", DateTimeOffset.UtcNow.ToString("o") },
+                        { "health", _core.BuildHealth() },
+                        { "scanStatus", _core.Scans.Status },
+                        { "agentStatus", _core.BuildAgentStatus() },
+                        { "remediationStatus", _core.Remediation.Status(
+                            _core.SelfProtection.Status + " — " + _core.SelfProtection.Detail) },
+                        { "note", "Every value in this report was read from the running service at generation time. The agent performed no operation to produce it and claims none." }
+                    };
+                    _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "allowed", method, path, "Agent report served (operation " + ctx.OperationId + ").");
+                    TryWrite(context, 200, JsonSerializer.SerializeToUtf8Bytes(report, JsonOptions.Default));
+                    break;
+                }
+
             case "POST /agent/remediation/execute":
-                ExecuteRemediation(context, method, path, body);
+                ExecuteRemediation(context, method, path, body, ctx);
                 break;
 
             case "POST /agent/quarantine/list":
-                _audit.Append("allowed", method, path, "Quarantine list served.");
+                _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "allowed", method, path, "Quarantine list served.");
                 TryWrite(context, 200, JsonSerializer.SerializeToUtf8Bytes(
                     new QuarantineListResult { Items = _core.Quarantine.List() }, JsonOptions.Default));
                 break;
@@ -276,19 +398,19 @@ public sealed class AgentApiServer
                     string? action = GetStringField(body, "action");
                     if (string.IsNullOrWhiteSpace(id) || (action != "restore" && action != "delete"))
                     {
-                        _audit.Append("denied", method, path, "Quarantine plan request missing a valid id/action.");
+                        _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "denied", method, path, "Quarantine plan request missing a valid id/action.");
                         TryWrite(context, 400, ErrorJson("invalid_request", "Body must be JSON with an 'id' field (opaque quarantine id) and an 'action' field: \"restore\" or \"delete\"."));
                         break;
                     }
                     var item = _core.Quarantine.List().FirstOrDefault(i => i.Id == id);
                     if (item == null)
                     {
-                        _audit.Append("refused", method, path, "Quarantine plan refused: no item with id " + id + ".");
+                        _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "refused", method, path, "Quarantine plan refused: no item with id " + id + ".");
                         TryWrite(context, 404, ErrorJson("not_found", "No quarantine item with that id."));
                         break;
                     }
                     var plan = _core.Gate.ProposeQuarantineAction(action == "restore" ? "quarantine-restore" : "quarantine-delete", item);
-                    _audit.Append("allowed", method, path, "Quarantine " + action + " plan proposed: " + plan.PlanId + " for item " + id + " (" + item.OriginalPath + ", sha256 " + item.Sha256 + "). Execution requires owner consent.");
+                    _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "allowed", method, path, "Quarantine " + action + " plan proposed: " + plan.PlanId + " for item " + id + " (" + item.OriginalPath + ", sha256 " + item.Sha256 + "). Execution requires owner consent.");
                     TryWrite(context, 200, JsonSerializer.SerializeToUtf8Bytes(PlanPayload(plan), JsonOptions.Default));
                     break;
                 }
@@ -297,7 +419,7 @@ public sealed class AgentApiServer
             case "POST /agent/quarantine/delete":
                 // P1-004: bearer auth alone must NEVER restore or delete.
                 // These routes exist only as explicit, audited refusals.
-                _audit.Append("refused", method, path, "Direct quarantine " +
+                _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "refused", method, path, "Direct quarantine " +
                     (path.EndsWith("restore", StringComparison.Ordinal) ? "restore" : "delete") +
                     " refused: restore/delete require a consented plan (POST /agent/quarantine/plan, then /agent/remediation/execute after owner consent).");
                 TryWrite(context, 403, ErrorJson("approval_gate_closed",
@@ -305,7 +427,7 @@ public sealed class AgentApiServer
                 break;
 
             default:
-                _audit.Append("denied", method, path, "Unknown agent endpoint.");
+                _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "denied", method, path, "Unknown agent endpoint.");
                 TryWrite(context, 404, ErrorJson("not_found", "Unknown agent endpoint."));
                 break;
         }
@@ -332,39 +454,42 @@ public sealed class AgentApiServer
         };
     }
 
-    private void HandlePair(HttpListenerContext context, string method, string path, string endpoint, JsonDocument? body)
+    private void HandlePair(HttpListenerContext context, string method, string path, string endpoint, JsonDocument? body, OpContext ctx)
     {
         string? pairingToken = GetStringField(body, "pairingToken");
         if (string.IsNullOrEmpty(pairingToken) || !_tokens.Validate(pairingToken))
         {
             bool lockedNow = _rateLimiter.RecordFailure(endpoint);
-            _audit.Append("denied", method, path, "Pairing refused: missing or invalid pairing token." +
+            _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "denied", method, path, "Pairing refused: missing or invalid pairing token." +
                 (lockedNow ? " Endpoint " + endpoint + " locked out for 10 minutes after repeated failures." : ""));
             TryWrite(context, 401, ErrorJson("unauthorized", "Pairing requires the per-install pairing token."));
             return;
         }
         string session = _core.Sessions.Issue();
+        ctx.Identity = AgentSessionStore.Fingerprint(session);
         var expiry = _core.Sessions.ExpiryOf(session);
         var settings = _core.State.GetSettings();
         var payload = new Dictionary<string, object>
         {
+            { "operationId", ctx.OperationId },
+            { "identity", ctx.Identity },
             { "sessionToken", session },
             { "expiresAtUtc", expiry?.ToString("o") ?? "" },
             { "hostname", settings.AgentTunnelHostname },
             { "apiBase", "http://127.0.0.1:" + Port },
             { "note", "Session valid 24 hours or until token rotation, kill switch, or listener stop — whichever comes first. Remediation execution still requires per-plan owner consent from the local UI." }
         };
-        _audit.Append("allowed", method, path, "Pairing succeeded: session issued (expires " +
+        _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "allowed", method, path, "Pairing succeeded: session issued (expires " +
             (expiry?.ToString("o") ?? "unknown") + "). Pairing token itself is not stored by the agent beyond this exchange.");
         TryWrite(context, 200, JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions.Default));
     }
 
-    private void ExecuteRemediation(HttpListenerContext context, string method, string path, JsonDocument? body)
+    private void ExecuteRemediation(HttpListenerContext context, string method, string path, JsonDocument? body, OpContext ctx)
     {
         string? planId = GetStringField(body, "planId");
         if (string.IsNullOrWhiteSpace(planId))
         {
-            _audit.Append("denied", method, path, "Execute called without planId.");
+            _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "denied", method, path, "Execute called without planId.");
             TryWrite(context, 400, ErrorJson("invalid_request", "Body must be JSON with a 'planId' field."));
             return;
         }
@@ -378,7 +503,7 @@ public sealed class AgentApiServer
             try
             {
                 var outcome = _core.Remediation.Execute(planId);
-                _audit.Append("executed", method, path, "Remediation plan " + planId +
+                _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "executed", method, path, "Remediation plan " + planId +
                     " executed with owner consent: verification " + outcome.VerificationState +
                     ", traces remaining " + outcome.TracesRemaining + ". Consent consumed.");
                 var remediationPayload = new Dictionary<string, object>
@@ -396,12 +521,12 @@ public sealed class AgentApiServer
             }
             catch (InvalidOperationException ex)
             {
-                _audit.Append("refused", method, path, "Remediation execution refused: " + ex.Message);
+                _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "refused", method, path, "Remediation execution refused: " + ex.Message);
                 TryWrite(context, 403, ErrorJson("approval_gate_closed", ex.Message));
             }
             catch (ArgumentException ex)
             {
-                _audit.Append("denied", method, path, "Remediation execution refused: " + ex.Message);
+                _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "denied", method, path, "Remediation execution refused: " + ex.Message);
                 TryWrite(context, 400, ErrorJson("invalid_request", ex.Message));
             }
             return;
@@ -410,7 +535,7 @@ public sealed class AgentApiServer
         // target's hash before consuming. The API holds no way to open it.
         if (!_core.Gate.TryConsumeForExecution(planId, out var actions, out string error))
         {
-            _audit.Append("refused", method, path, "Execution refused: " + error);
+            _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "refused", method, path, "Execution refused: " + error);
             TryWrite(context, 403, ErrorJson("approval_gate_closed", error));
             return;
         }
@@ -476,7 +601,7 @@ public sealed class AgentApiServer
         // so the trail proves WHICH bytes the owner's approval covered.
         string hashTrail = string.Join("; ", actions.Select(a =>
             a.Type + " " + (a.Type == "quarantine-file" ? a.Path : a.QuarantineId) + " sha256=" + (a.Sha256 ?? "none")));
-        _audit.Append("executed", method, path, "Plan " + planId + " executed with owner consent (" +
+        _audit.AppendOperation(ctx.OperationId, ctx.Identity, ctx.Permission, "executed", method, path, "Plan " + planId + " executed with owner consent (" +
             results.Count + " action(s)). Consent consumed. Actions: " + hashTrail);
         var payload = new Dictionary<string, object>
         {
@@ -494,6 +619,19 @@ public sealed class AgentApiServer
         string stored = Path.Combine(_core.DataDir, "quarantine", quarantineId + ".quarantined");
         return AgentGate.TryHashFile(stored, out string current, out _) &&
                string.Equals(current, expectedSha256, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string[]? GetStringArrayField(JsonDocument? body, string field)
+    {
+        if (body == null || body.RootElement.ValueKind != JsonValueKind.Object) return null;
+        if (!body.RootElement.TryGetProperty(field, out var value) || value.ValueKind != JsonValueKind.Array) return null;
+        var list = new List<string>();
+        foreach (var el in value.EnumerateArray())
+        {
+            if (el.ValueKind != JsonValueKind.String) return null;
+            list.Add(el.GetString() ?? "");
+        }
+        return list.ToArray();
     }
 
     private static string? GetStringField(JsonDocument? body, string field)
@@ -521,6 +659,44 @@ public sealed class AgentApiServer
             context.Response.OutputStream.Close();
         }
         catch (Exception) { /* client disconnected */ }
+    }
+
+    /// <summary>
+    /// Phase 7 section 4: the per-operation record context. EVERY remote
+    /// operation carries an operation id (the client's
+    /// X-Nova-Operation-Id header when it is a bounded token, otherwise a
+    /// service generated GUID), the authenticated identity behind it (a
+    /// session fingerprint, never a token) and the permission level it
+    /// runs under. The id is echoed in the X-Nova-Operation-Id response
+    /// header and written into every audit record the operation produces,
+    /// so a client can prove from the log alone what ran, for whom, at
+    /// what level, and how it ended.
+    /// </summary>
+    private sealed class OpContext
+    {
+        public string OperationId = "";
+        public string Identity = "anonymous";
+        public string Permission = "none";
+    }
+
+    private static string PermissionFor(string method, string path) => path switch
+    {
+        "/agent/pair" => "pairing",
+        "/agent/remediation/execute" => "session-execute-consented",
+        "/agent/quarantine/restore" or "/agent/quarantine/delete" => "session-execute-consented",
+        "/agent/scan" => "session-operate",
+        "/agent/investigate" => "session-investigate",
+        "/agent/remediation/propose" or "/agent/remediation/plan" or "/agent/quarantine/plan" => "session-plan",
+        _ => method == "GET" || path == "/agent/quarantine/list" || path == "/agent/report"
+            ? "session-read" : "session-operate",
+    };
+
+    private static bool IsValidOperationId(string? value)
+    {
+        if (string.IsNullOrEmpty(value) || value.Length > 64) return false;
+        foreach (char c in value)
+            if (!char.IsLetterOrDigit(c) && c != '-' && c != '_' && c != '.') return false;
+        return true;
     }
 
     /// <summary>
