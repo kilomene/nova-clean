@@ -462,6 +462,8 @@ public sealed class SettingsDto
     public bool RansomwareGuardEnabled { get; set; } = true;
     /// <summary>Phase 4: process-start observation layer. Default TRUE (see UsbScanOnConnect for why the initializer matters).</summary>
     public bool ProcessWatchEnabled { get; set; } = true;
+    /// <summary>Phase 7 section 1: the ONE online definitions update source URL (HTTPS, or loopback HTTP for local test mocks). Empty (the default) = no online source; checks then report not-configured and local definitions run unchanged. Set only from the local UI over privileged IPC; validated before it is stored.</summary>
+    public string DefinitionsUpdateUrl { get; set; } = "";
 }
 
 public sealed class EventDto
@@ -565,6 +567,12 @@ public sealed class PlanActionDto
 public sealed class AuditEntryDto
 {
     public DateTimeOffset AtUtc { get; set; }
+    /// <summary>Phase 7 section 4: the operation id of the remote operation this record belongs to (client supplied X-Nova-Operation-Id or service generated). Empty for local SYSTEM records that are not remote operations.</summary>
+    public string OperationId { get; set; } = "";
+    /// <summary>Phase 7 section 4: the authenticated identity behind the operation (a session fingerprint, never a token). Empty for SYSTEM records.</summary>
+    public string Identity { get; set; } = "";
+    /// <summary>Phase 7 section 4: the permission level the operation ran under (pairing | session-read | session-investigate | session-operate | session-plan | session-execute-consented).</summary>
+    public string PermissionLevel { get; set; } = "";
     /// <summary>allowed | denied | executed | refused</summary>
     public string Outcome { get; set; } = "";
     public string Method { get; set; } = "";
@@ -579,11 +587,17 @@ public sealed class AgentAuditResult
 
 public sealed class UpdatesCheckResult
 {
-    /// <summary>not-configured | up-to-date | update-available | check-failed</summary>
+    /// <summary>not-configured | applied | rejected | verified | invalid | engine-unavailable | update-server-unavailable | check-failed</summary>
     public string State { get; set; } = "not-configured";
     public string Message { get; set; } = "";
     public string CurrentDefinitionsVersion { get; set; } = "";
     public string CurrentEngineVersion { get; set; } = "";
+    /// <summary>Phase 7 section 1: true when an online definitions source URL is configured.</summary>
+    public bool SourceConfigured { get; set; }
+    /// <summary>Phase 7 section 1: where this check looked: manual-stage | https | loopback-http | legacy-manifest | none.</summary>
+    public string SourceKind { get; set; } = "none";
+    /// <summary>Phase 7 section 1: when this check ran (UTC).</summary>
+    public DateTimeOffset? LastCheckedUtc { get; set; }
 }
 
 // ---- Phase 5: offline recovery & trusted remediation ----
