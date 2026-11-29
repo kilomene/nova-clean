@@ -175,3 +175,40 @@ with the owner's settings on every settings change:
 4. **An end-to-end test from an external network** on a real PC before
    remote operation is described as working — code, config and local
    protocol proof are what this repository delivers.
+
+
+## Phase 7 — operation records, agent workflow, tunnel vocabulary
+
+- **Every remote operation is a record.** Each request carries an
+  operation id — the client's `X-Nova-Operation-Id` header when it is a
+  bounded token (letters, digits, `-`, `_`, `.`, max 64), otherwise a
+  service generated GUID — echoed in the response header and written
+  into every audit record the operation produces, together with the
+  authenticated identity (a session fingerprint,
+  `agent-session:<16 hex of the token's SHA-256>`; a token itself is
+  never logged) and the permission level it ran under (`pairing`,
+  `session-read`, `session-investigate`, `session-operate`,
+  `session-plan`, `session-execute-consented`). Result status is the
+  audit outcome (`allowed` / `denied` / `refused` / `executed`) plus the
+  HTTP result the client received.
+- **Agent workflow routes** (all session authenticated, all through the
+  real service paths): `POST /agent/scan` now validates its body —
+  `mode` is `quick`, `full` (default) or `custom` with a bounded
+  `paths` array under the ScanManager's own rules; `POST
+  /agent/investigate` runs the Phase 5 live persistence investigation
+  (evidence collection + attribution, read only); `POST
+  /agent/remediation/plan` builds a full engine remediation plan for one
+  named detection of the last scan; `POST /agent/report` assembles a
+  report purely from live service state (health, scan status, agent
+  status, remediation status) and claims nothing the service did not
+  report. Propose → owner consent → execute → verify is unchanged: the
+  API still cannot grant consent, and execution still re-verifies every
+  approved identity before consuming it.
+- **Tunnel state vocabulary** in `agent.status`: `disabled` (owner has
+  the tunnel off), `not-configured` (on, but cloudflared or the owner
+  tunnel config is missing), `process-running` (cloudflared is up but
+  no connection is registered — reported as disconnected, never as
+  connected), `connected` (only after cloudflared registers a tunnel
+  connection), `failed`. With the tunnel down, local scanning,
+  protection, quarantine and remediation continue untouched; remote
+  operations are simply unavailable and the UI shows the actual state.
