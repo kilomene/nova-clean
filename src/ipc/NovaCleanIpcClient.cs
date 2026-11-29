@@ -95,6 +95,20 @@ public sealed class NovaCleanIpcClient
     public async Task<UpdatesCheckResult> UpdatesCheckAsync(CancellationToken ct = default) =>
         RequireResult<UpdatesCheckResult>(await SendAsync(Protocol.CmdUpdatesCheck, null, ct).ConfigureAwait(false));
 
+    // Phase 4 — real-time protection surface.
+    /// <summary>Recorded ransomware incidents (newest last).</summary>
+    public async Task<ProtectionIncidentsResult> ProtectionIncidentsAsync(CancellationToken ct = default) =>
+        RequireResult<ProtectionIncidentsResult>(await SendAsync(Protocol.CmdProtectionIncidents, null, ct).ConfigureAwait(false));
+
+    /// <summary>Currently connected removable volumes + recorded arrival scans.</summary>
+    public async Task<UsbListResult> UsbListAsync(CancellationToken ct = default) =>
+        RequireResult<UsbListResult>(await SendAsync(Protocol.CmdUsbList, null, ct).ConfigureAwait(false));
+
+    /// <summary>Owner-invoked USB immunization (privileged command tier).</summary>
+    public async Task<UsbImmunizeResult> UsbImmunizeAsync(string root, CancellationToken ct = default) =>
+        RequireResult<UsbImmunizeResult>(await SendAsync(Protocol.CmdUsbImmunize,
+            new UsbImmunizePayload { Root = root }, ct).ConfigureAwait(false));
+
     /// <summary>Low-level send used by the typed methods; also handy for protocol tests.</summary>
     public async Task<IpcResponse> SendAsync(string command, object? payload, CancellationToken ct = default)
     {
