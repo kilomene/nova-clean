@@ -379,7 +379,10 @@ public sealed class ProtectionViewModel : ViewModelBase
         bool value = RealTimeProtection;
         await TryServiceAsync(async delegate
         {
-            await Client.SetSettingsAsync(b => b.Set("realTimeProtection", value));
+            // v0.9.1: through the confirmed-save helper (serialized);
+            // LoadAsync below then reconciles the screen to the
+            // service's actual state either way.
+            await SaveSettingsConfirmedAsync(b => b.Set("realTimeProtection", value));
         });
         await LoadAsync();
     }
