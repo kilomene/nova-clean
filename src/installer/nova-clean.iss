@@ -45,7 +45,7 @@
 ; KEPT by default; removal is offered as an explicit owner choice (see [Code]).
 
 #define MyAppName "NOVA Clean"
-#define MyAppVersion "0.2.0"
+#define MyAppVersion "0.3.0"
 #define MyAppPublisher "Nova Inc"
 #define MyAppExeName "NovaClean.exe"
 #define MyServiceExeName "NovaCleanService.exe"
@@ -86,6 +86,12 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 ; ISCC ever runs.
 Source: "..\..\build\payload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "README-INSTALL.txt"; DestDir: "{app}"; Flags: ignoreversion
+; Phase 2: the bundled, Ed25519-signed seed definitions package. It lands
+; in the ACL-protected definitions store so a fully offline install scans
+; with verified definitions from first start. onlyifdoesntexist: an
+; upgrade must never clobber a NEWER package the owner has since applied
+; (activation is counter-monotonic; the bundled seed is counter 1).
+Source: "..\..\signatures\defs.db"; DestDir: "{commonappdata}\NovaClean\definitions"; DestName: "defs.db"; Flags: onlyifdoesntexist
 
 [Registry]
 ; Desktop app auto-launch at user logon (per-user; removed on uninstall).
@@ -101,6 +107,7 @@ Name: "{commonappdata}\NovaClean\quarantine"
 Name: "{commonappdata}\NovaClean\logs"
 Name: "{commonappdata}\NovaClean\updates"
 Name: "{commonappdata}\NovaClean\tunnel"
+Name: "{commonappdata}\NovaClean\definitions"
 
 [Icons]
 Name: "{group}\NOVA Clean"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"
@@ -124,6 +131,7 @@ Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\NovaClean"" /inheri
 Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\NovaClean\quarantine"" /inheritance:r /grant:r ""*S-1-5-18:(OI)(CI)F"" ""*S-1-5-32-544:(OI)(CI)F"""; Flags: runhidden waituntilterminated
 Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\NovaClean\updates"" /inheritance:r /grant:r ""*S-1-5-18:(OI)(CI)F"" ""*S-1-5-32-544:(OI)(CI)F"""; Flags: runhidden waituntilterminated
 Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\NovaClean\tunnel"" /inheritance:r /grant:r ""*S-1-5-18:(OI)(CI)F"" ""*S-1-5-32-544:(OI)(CI)F"""; Flags: runhidden waituntilterminated
+Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\NovaClean\definitions"" /inheritance:r /grant:r ""*S-1-5-18:(OI)(CI)F"" ""*S-1-5-32-544:(OI)(CI)F"""; Flags: runhidden waituntilterminated
 Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\NovaClean\logs"" /inheritance:r /grant:r ""*S-1-5-18:(OI)(CI)F"" ""*S-1-5-32-544:(OI)(CI)F"" ""*S-1-3-0:(OI)(CI)F"" ""*S-1-5-11:(WD,AD)"""; Flags: runhidden waituntilterminated
 ; P1-001: record the owner SID — the SID of the user who launched this
 ; (elevated) installer — so the service can authorize that specific user for
@@ -158,6 +166,9 @@ Type: filesandordirs; Name: "{commonappdata}\NovaClean\updates"
 ; Cloudflare credentials file). Credentials must not outlive the product, so
 ; the whole tunnel folder is deleted unconditionally at uninstall.
 Type: filesandordirs; Name: "{commonappdata}\NovaClean\tunnel"
+; Phase 2: the definitions store is app data (the bundled package ships in
+; the installer and update packages are re-stageable), deleted at uninstall.
+Type: filesandordirs; Name: "{commonappdata}\NovaClean\definitions"
 
 [Code]
 { Uninstall prompt component: quarantine is KEPT by default. The owner may
