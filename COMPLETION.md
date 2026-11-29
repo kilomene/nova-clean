@@ -39,6 +39,22 @@ included, and firmware, process memory, encrypted/unmountable volumes
 and unmounted EFI contents remain outside coverage — all stated in
 docs/FULL_SCAN.md rather than implied.
 
+**Phase 4 (v0.5.0) note:** real-time protection is now layered
+user-mode monitoring as specified in docs/REALTIME_PROTECTION.md:
+extended watched locations (Program Files trees, common Startup),
+process-start observation, a report-only registry persistence watch,
+periodic + overflow + start-up reconciliation sweeps with persisted
+overflow/recovered-late accounting, a multi-signal ransomware guard
+(alert ≥ 40; containment ≥ 70 with ≥ 2 distinct signals; quarantine
+only, never deletion; one attributed process may be suspended), USB
+arrival detection with autorun inspection, scan-on-connect and
+owner-invoked immunization, and startup self-protection integrity
+verification against an HMAC-protected baseline. Windows Security
+Center registration was assessed and deliberately NOT performed
+(docs/SECURITY_CENTER.md); the release gate verifies Defender's state
+is unchanged by the install. The user-mode ceiling stands: no
+pre-execution or pre-write blocking exists or is claimed.
+
 ## v0.1.2 correction — v0.1.1 opened but did not work (owner-found, real PC)
 
 The owner installed `NovaClean-Setup-0.1.1.exe` on his own Dell laptop
