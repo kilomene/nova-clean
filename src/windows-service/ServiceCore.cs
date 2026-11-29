@@ -36,6 +36,8 @@ public sealed class ServiceCore
     public RemovableMediaMonitor Removable { get; }
     /// <summary>Phase 4: self-protection integrity verification of the product's own files.</summary>
     public SelfProtection SelfProtection { get; }
+    /// <summary>Phase 5: offline recovery &amp; trusted remediation (investigation, engine-planned remediation, journal/rollback, post-clean verification).</summary>
+    public RemediationService Remediation { get; }
 
     /// <summary>P1-002: false when the data-dir DACL could not be brought into policy at startup (fail-secure: no Agent API, no tunnel).</summary>
     public bool DataDirSecure { get; private set; }
@@ -65,6 +67,10 @@ public sealed class ServiceCore
         AgentApi = new AgentApiServer(this, Tokens, AgentAudit);
         Tunnel = new TunnelSupervisor(dataDir, AgentAudit);
         Processes = new ProcessInspector();
+        // Phase 5: remediation orchestration. Constructed after the gate,
+        // scan manager and quarantine store it coordinates; its constructor
+        // wires the gate's identity re-verification hook to itself.
+        Remediation = new RemediationService(dataDir, Engine, Scans, Quarantine, Gate, Log);
         // Phase 4 components. The guard's containment is delegated so the
         // guard itself never touches a file except its incident log:
         // quarantine is the QuarantineStore's journaled path, suspension
@@ -507,6 +513,8 @@ public sealed class ServiceCore
                 Type = a.Type,
                 Path = a.Path,
                 QuarantineId = a.QuarantineId,
+                EntryId = a.EntryId,
+                SettingKey = a.SettingKey,
                 Reason = a.Reason,
                 Sha256 = a.Sha256,
                 SizeBytes = a.SizeBytes,
