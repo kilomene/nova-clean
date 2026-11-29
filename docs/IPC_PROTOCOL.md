@@ -98,6 +98,7 @@ Error codes: `unknown_command`, `invalid_request`, `message_too_large`,
 | `usbScanOnConnect` | bool | Phase 4: scan a removable volume's root when it is connected (default **true**). |
 | `ransomwareGuardEnabled` | bool | Phase 4: multi-signal ransomware scoring + containment (default **true**). |
 | `processWatchEnabled` | bool | Phase 4: process-start observation layer (default **true**). |
+| `definitionsUpdateUrl` | string | Phase 7: the ONE online definitions update source URL. HTTPS, or plain HTTP only for a loopback host (local test mocks); user info/fragment rejected; empty (default) = no online source and checks report `not-configured`. A check downloads only the signed definitions package from it — never a program binary. |
 
 ### scan.status coverage report (Phase 3)
 
