@@ -198,9 +198,12 @@ public sealed class IpcServer
                 identity.IsAdmin = principal.IsInRole(WindowsBuiltInRole.Administrator);
             });
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // Identity unavailable: leave Sid null (unauthenticated).
+            // Identity unavailable: leave Sid null (unauthenticated) — but
+            // never swallow the reason silently; the v0.2.0 gate spent a
+            // release cycle on an unlogged impersonation failure.
+            _core.Log.Append("service", "IPC client impersonation failed for pid " + pid + ": " + ex.Message);
         }
         return identity;
     }
