@@ -27,6 +27,15 @@ public sealed class ServiceCore
     public AgentApiServer AgentApi { get; }
     public TunnelSupervisor Tunnel { get; }
 
+    /// <summary>P1-002: false when the data-dir DACL could not be brought into policy at startup (fail-secure: no Agent API, no tunnel).</summary>
+    public bool DataDirSecure { get; private set; }
+
+    /// <summary>P1-002: why the data-dir DACL check failed (empty when secure).</summary>
+    public string DataDirSecurityError { get; private set; } = "";
+
+    /// <summary>P1-001: owner SID recorded by the installer in owner.sid; null = privileged tier is SYSTEM + Administrators only.</summary>
+    public string? OwnerSid { get; private set; }
+
     public ServiceCore(string dataDir)
     {
         DataDir = dataDir;
@@ -41,8 +50,18 @@ public sealed class ServiceCore
         Tokens = new AgentTokenStore(dataDir);
         Sessions = new AgentSessionStore();
         AgentAudit = new AgentAuditLog(dataDir);
+        Gate.AuditLog = AgentAudit;
+        Quarantine.EventSink = msg => Log.Append("quarantine", msg);
         AgentApi = new AgentApiServer(this, Tokens, AgentAudit);
         Tunnel = new TunnelSupervisor(dataDir, AgentAudit);
+        if (State.LoadDegraded)
+        {
+            // P1-019: never absorb a corrupt/tampered state file silently.
+            Log.Append("service", "SECURITY: state.json failed integrity verification (" + State.LoadError +
+                "). Fail-safe state applied: Agent Access kill switch ENGAGED, Agent Access OFF. " +
+                "The owner must explicitly re-configure from the local UI.");
+            TraceStartup("STATE DEGRADED: " + State.LoadError);
+        }
     }
 
     /// <summary>
@@ -94,6 +113,20 @@ public sealed class ServiceCore
 
     private void StartCore()
     {
+        // P1-002: validate/repair the data-directory DACL BEFORE anything
+        // network-facing starts. On failure: log loudly, mark health
+        // degraded, and fail securely — the Agent API listener and the
+        // tunnel are NOT started (Reconcile* honor DataDirSecure), while
+        // local IPC and scanning still run.
+        OwnerSid = DataDirSecurity.ReadOwnerSid(DataDir);
+        DataDirSecure = DataDirSecurity.EnsurePolicy(DataDir, out string aclReason);
+        if (!DataDirSecure)
+        {
+            DataDirSecurityError = aclReason;
+            Log.Append("service", "SECURITY: data directory ACL policy check FAILED for " + DataDir +
+                ": " + aclReason + ". Agent API listener and tunnel will NOT start. Local IPC and scanning continue.");
+            TraceStartup("DATA DIR ACL POLICY FAILED: " + aclReason);
+        }
         Log.Append("service", "NOVA Clean service starting. Engine: " + Engine.State +
             ". Engine path: " + (Engine.ResolvedPath ?? "(not found)") + ".");
         ApplySettingsSideEffects();
@@ -200,7 +233,8 @@ public sealed class ServiceCore
     public void ReconcileTunnel()
     {
         var settings = State.GetSettings();
-        Tunnel.Reconcile(settings.AgentAccessEnabled, settings.AgentTunnelEnabled,
+        // P1-002 fail-secure: no tunnel while the data-dir DACL is out of policy.
+        Tunnel.Reconcile(settings.AgentAccessEnabled && DataDirSecure, settings.AgentTunnelEnabled,
             State.KillSwitchEngaged, settings.AgentTunnelHostname);
     }
 
@@ -211,7 +245,8 @@ public sealed class ServiceCore
     public void ReconcileAgentListener()
     {
         var settings = State.GetSettings();
-        bool shouldRun = settings.AgentAccessEnabled && !State.KillSwitchEngaged;
+        // P1-002 fail-secure: no listener while the data-dir DACL is out of policy.
+        bool shouldRun = settings.AgentAccessEnabled && !State.KillSwitchEngaged && DataDirSecure;
         if (shouldRun && !AgentApi.IsRunning)
         {
             try { AgentApi.Start(); }
@@ -233,7 +268,12 @@ public sealed class ServiceCore
         bool monitorIntended = settings.RealTimeProtection;
         return new HealthResult
         {
-            ServiceState = monitorIntended && !Monitor.Running ? "degraded" : "running",
+            // Degraded also covers P1-002 (data-dir ACL out of policy) and
+            // P1-019 (state integrity failure); the reasons are in the event
+            // log and in DataDirSecurityError / State.LoadError.
+            ServiceState = (monitorIntended && !Monitor.Running) || !DataDirSecure || State.LoadDegraded
+                || Monitor.State == "degraded" || !Gate.AuditLogHealthy
+                ? "degraded" : "running",
             // The service reports its OWN assembly version — a hardcoded
             // literal here still said "0.1.1" in the 0.1.2 build (caught
             // by the v0.1.2 smoke screenshot's Service tile).
@@ -277,6 +317,24 @@ public sealed class ServiceCore
             PendingPlanId = plan?.PlanId ?? "",
             PendingPlanSummary = plan?.Summary ?? "",
             ConsentGranted = Gate.ConsentGranted,
+            PendingPlanProposedAtUtc = plan?.ProposedAtUtc,
+            PendingPlanExpiresAtUtc = plan?.ExpiresAtUtc,
+            PendingPlanActions = plan?.Actions.Select(a => new PlanActionDto
+            {
+                Type = a.Type,
+                Path = a.Path,
+                QuarantineId = a.QuarantineId,
+                Reason = a.Reason,
+                Sha256 = a.Sha256,
+                SizeBytes = a.SizeBytes,
+                DetectionName = a.DetectionName,
+                Severity = a.Severity,
+                Confidence = a.Confidence,
+                Impact = a.Impact,
+                Recovery = a.Recovery
+            }).ToArray() ?? Array.Empty<PlanActionDto>(),
+            AuditLogHealthy = Gate.AuditLogHealthy,
+            AuditLogError = Gate.AuditLogError,
             TunnelState = Tunnel.State,
             TunnelHostname = State.GetSettings().AgentTunnelHostname,
             TunnelDetail = Tunnel.Detail,
