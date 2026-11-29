@@ -19,6 +19,13 @@
 //!   novaclean-defsign verify <defs.db>
 //!       Verify a package against the compiled-in release public key and
 //!       print its metadata.
+//!   novaclean-defsign sign-doc <seed-file> <in-file> <out-file>
+//!       Sign an arbitrary text document (e.g. a trusted component
+//!       manifest) into the signed-document format (see signed_doc.rs):
+//!       the input file's lines become the document's content lines.
+//!       The produced document is self-verified against the keypair's
+//!       public half before it is written. The engine verifies such
+//!       documents with `nova-clean-engine verify-signed-doc <file>`.
 //!
 //! Entropy for keygen comes from the OS CSPRNG (/dev/urandom on Unix,
 //! BCryptGenRandom is unavailable to std-only Rust on Windows — keygen
@@ -161,6 +168,24 @@ fn verify(path: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn sign_doc(seed_path: &str, in_path: &str, out_path: &str) -> Result<(), String> {
+    let seed = read_seed(seed_path)?;
+    let text = std::fs::read_to_string(in_path).map_err(|e| format!("cannot read input: {e}"))?;
+    let lines: Vec<String> = text.lines().map(|l| l.trim_end().to_string()).collect();
+    let doc = novaclean_engine::signed_doc::sign_document(&lines, &seed);
+    // Self-check: the produced document must verify against the keypair's
+    // public half before it is allowed to exist on disk.
+    let pk = novaclean_engine::ed25519::public_key_from_seed(&seed);
+    novaclean_engine::signed_doc::verify_document(&doc, &pk)
+        .map_err(|e| format!("self-verify failed: {e}"))?;
+    std::fs::write(out_path, &doc).map_err(|e| format!("cannot write document: {e}"))?;
+    println!(
+        "signed document ({} content lines) -> {out_path}",
+        lines.len()
+    );
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     let result = match args.get(1).map(|s| s.as_str()) {
@@ -176,8 +201,12 @@ fn main() -> ExitCode {
             Some(p) => verify(p),
             _ => Err("usage: verify <defs.db>".into()),
         },
+        Some("sign-doc") => match (args.get(2), args.get(3), args.get(4)) {
+            (Some(k), Some(i), Some(o)) => sign_doc(k, i, o),
+            _ => Err("usage: sign-doc <seed-file> <in-file> <out-file>".into()),
+        },
         _ => Err(
-            "usage: novaclean-defsign keygen <seed> <pub> | build <src> <seed> <out> | verify <defs.db>"
+            "usage: novaclean-defsign keygen <seed> <pub> | build <src> <seed> <out> | verify <defs.db> | sign-doc <seed-file> <in-file> <out-file>"
                 .into(),
         ),
     };
