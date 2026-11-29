@@ -74,7 +74,7 @@ internal static class Program
 
     private static void PrintUsage()
     {
-        Console.WriteLine("NOVA Clean Recovery 0.6.0 — trusted offline remediation (Alpha, unsigned development build)");
+        Console.WriteLine("NOVA Clean Recovery 0.7.0 — trusted offline remediation (Alpha, unsigned development build)");
         Console.WriteLine("  verify-components [--dir <installRoot>]");
         Console.WriteLine("  scan        --target <root> [--defs <defsDir>]");
         Console.WriteLine("  investigate --target <root>");
