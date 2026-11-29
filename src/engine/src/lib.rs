@@ -14,6 +14,16 @@
 //! OFFLINE-FIRST: no layer needs a network connection. This crate contains
 //! no networking code at all — a structural guarantee enforced by
 //! tests/offline_mode.rs. No scanned file is ever executed.
+//!
+//! PRODUCT WIRING (Phase 8 qualification): this crate is the engine
+//! library; the shipped product is the Windows service driving the
+//! `nova-clean-engine` binary. Several modules are library capabilities
+//! the shipped service does not call — `disinfect`, `behaviour`,
+//! `agent_proto`, the Rust `quarantine` store, `scan`/`scan_cache`
+//! batch orchestration, and the `updates` program-update apply path.
+//! They are exercised by the (unshipped) operator CLI and the crate
+//! tests, and `docs/ARCHITECTURE.md` records the per-module decisions.
+//! Nothing in the shipped product's UI or documentation claims them.
 pub mod agent_proto;
 pub mod archive;
 pub mod behaviour;
