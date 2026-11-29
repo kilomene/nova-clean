@@ -176,9 +176,9 @@ public sealed class ServiceState
         ScheduledScanTime = "02:00",
         CloudReputation = false,
         Exclusions = Array.Empty<string>(),
-        AgentAccessEnabled = false, // Phase 9: OFF until the owner enables it in Settings.
+        AgentAccessEnabled = true, // v0.9.1 (owner order 2026-11-29): ON by default on a fresh install — "it is supposed to be automatically on". The kill switch, the P1-002 DACL gate and the token-store gate still hold the listener down when engaged/unhealthy, and the Phase 1 consent gate for remote EXECUTION is unchanged. A tamper-degraded load still forces it OFF (see Degraded()).
         BootScanEnabled = false, // Boot quick-scan: OFF until the owner enables it in Settings.
-        AgentTunnelEnabled = false, // Tunnel: OFF until the owner enables it on the Agent Access screen.
+        AgentTunnelEnabled = true, // v0.9.1 (owner order 2026-11-29): ON by default — when the tunnel config files are present in the tunnel folder the supervisor brings the tunnel up on its own at start; when they are absent it reports not-configured with the reason, and the Agent Access screen says so plainly.
         AgentTunnelHostname = "win-agt.novamail.store",
         UsbScanOnConnect = true, // Phase 4: scan removable media on connect.
         RansomwareGuardEnabled = true, // Phase 4: multi-signal ransomware guard.
