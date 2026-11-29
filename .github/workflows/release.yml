@@ -204,7 +204,7 @@ jobs:
           # first v0.7.0 attempt AFTER the SBOM had been written
           # successfully. Gate on the thrown error + the output instead.
           try {
-            .\src\installer\scripts\generate-sbom.ps1 -PayloadDir build\payload -DependenciesJson docs\dependencies.json -Version "0.9.0" -OutputPath build\payload\docs\SBOM.spdx.json -ExtraDir build\cloudflared -BuildId "${{ github.run_id }}"
+            .\src\installer\scripts\generate-sbom.ps1 -PayloadDir build\payload -DependenciesJson docs\dependencies.json -Version "0.9.1" -OutputPath build\payload\docs\SBOM.spdx.json -ExtraDir build\cloudflared -BuildId "${{ github.run_id }}"
           } catch {
             throw "SBOM generation failed: $($_.Exception.Message)"
           }
@@ -747,6 +747,74 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "SMOKE FAIL: smoke mode exit code $($p.ExitCode)" }
           "SMOKE MODE: ALL CHECKS PASSED (IPC live, 9/9 screens loaded + layout-clean, sidebar aligned, scan completed with EICAR detected, quarantine real, 9 screenshots valid)"
 
+      - name: "SMOKE 5.5/6: v0.9.1 regression - owner-install context (data tree owned by the interactive admin user)"
+        shell: pwsh
+        run: |
+          # v0.9.1: on the owner's own PC the installed data directories
+          # are owned by the OWNER (the elevated installer ran as his
+          # admin account), and Windows materializes the logs policy's
+          # CREATOR OWNER ACE in the logs directory's own DACL as the
+          # owner's SID. v0.9.0's DataDirSecurity verification rejected
+          # that ACE as unexpected, EnsurePolicy could never converge,
+          # and the service ran DEGRADED at every start: local IPC and
+          # scanning worked, but the Agent API listener and the tunnel
+          # never started - Agent Access never worked on a real owner
+          # install. The gate never saw it because there the installer
+          # and service run as SYSTEM, where CREATOR OWNER materializes
+          # as the SYSTEM SID (an ACE the policy already allows).
+          # This section reproduces the owner-install context on the
+          # installed product: stop the service, move ownership of the
+          # whole data tree to THIS interactive admin user, start the
+          # service again, and prove DataDirSecure holds (no ACL policy
+          # failure in the new startup log entries, health not degraded),
+          # the Agent API listener starts, and the Phase 7 scripted
+          # agent session passes in that context (re-run through the
+          # test-only driver's --agent-session-only mode).
+          $dataDir = Join-Path $env:ProgramData "NovaClean"
+          $log = Join-Path $dataDir "logs\service-startup.log"
+          $beforeCount = (Get-Content $log).Count
+          Stop-Service NovaCleanService -Force
+          $stopDeadline = (Get-Date).AddSeconds(120)
+          do {
+            Start-Sleep -Seconds 2
+            $svc = Get-Service NovaCleanService
+          } while ($svc.Status -ne 'Stopped' -and (Get-Date) -lt $stopDeadline)
+          if ($svc.Status -ne 'Stopped') { throw "Service did not stop for the owner-context section (state: $($svc.Status))" }
+          "Taking ownership of $dataDir as $env:USERNAME (owner-install context)..."
+          takeown /f $dataDir /r /d Y | Select-Object -Last 1
+          if ($LASTEXITCODE -ne 0) { throw "takeown of the data tree failed (exit $LASTEXITCODE)" }
+          "logs directory owner is now: $((Get-Acl (Join-Path $dataDir 'logs')).Owner)"
+          "data root owner is now: $((Get-Acl $dataDir).Owner)"
+          Start-Service NovaCleanService
+          $deadline = (Get-Date).AddSeconds(240)
+          do {
+            Start-Sleep -Seconds 3
+            $svc = Get-Service NovaCleanService
+          } while ($svc.Status -ne 'Running' -and (Get-Date) -lt $deadline)
+          if ($svc.Status -ne 'Running') { throw "Service did not reach Running after the owner-context restart (state: $($svc.Status))" }
+          "Service is RUNNING in the owner-install context."
+          $newLog = (Get-Content $log | Select-Object -Skip $beforeCount) -join "`n"
+          $newLog | Write-Host
+          if ($newLog -notmatch "startup succeeded") { throw "No successful startup recorded after the owner-context restart" }
+          if ($newLog -match "DATA DIR ACL POLICY FAILED") { throw "REGRESSION (the v0.9.0 owner-PC bug): DATA DIR ACL POLICY FAILED in the owner-install context - the service is degraded and the Agent API listener will never start" }
+          $app = Join-Path $env:ProgramFiles "NovaClean"
+          $exe = Join-Path $app "NovaClean.SmokeDriver.exe"
+          if (-not (Test-Path $exe)) { throw "Smoke driver not staged next to the installed app (SMOKE 4.5/6 staging missing)" }
+          $resultPath = Join-Path $dataDir "logs\smoke-result-ownerctx.json"
+          $p = Start-Process $exe -ArgumentList @("--agent-session-only", "--smoke-out", $resultPath) -PassThru
+          if (-not $p.WaitForExit(600000)) { $p.Kill(); throw "agent-session-only run did not exit within 600s" }
+          if (-not (Test-Path $resultPath)) { throw "agent-session-only result was not written" }
+          $r = Get-Content $resultPath -Raw | ConvertFrom-Json
+          if ($r.healthServiceState -eq "degraded") { throw "REGRESSION: the service reports DEGRADED health in the owner-install context" }
+          if (-not $r.phase7Performed) { throw "agent-session-only: the Phase 7 section did not run" }
+          if (-not $r.p7AgentSessionOk) { throw "REGRESSION: the scripted agent session failed in the owner-install context (detail: $($r.p7SessionDetail)) - the listener did not start or pairing/session broke with user-owned data directories" }
+          if (-not $r.p7UnapprovedRefused) { throw "agent-session-only: unapproved execution was not refused in the owner-install context" }
+          if (-not $r.p7OutOfSetRefused) { throw "agent-session-only: an out-of-set command was not refused in the owner-install context" }
+          if (-not $r.p7AuditComplete) { throw "agent-session-only: the audit log is incomplete in the owner-install context" }
+          if (-not $r.passed) { throw "agent-session-only failed in the owner-install context; errors: $($r.errors -join '; ')" }
+          if ($p.ExitCode -ne 0) { throw "agent-session-only exit code $($p.ExitCode)" }
+          "OWNER-INSTALL CONTEXT: DataDirSecure held with the data tree owned by the interactive admin user, the Agent API listener started, and the Phase 7 scripted agent session passed (v0.9.1 regression section)."
+
       - name: "SMOKE 6/6: Desktop app launches normally, stays alive 15s, writes no crash log"
         shell: pwsh
         run: |
@@ -797,7 +865,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: nova-clean-0.9.0-screenshots
+          name: nova-clean-0.9.1-screenshots
           path: |
             build/smoke/screenshots/**
             build/smoke/smoke-result.json
@@ -916,7 +984,7 @@ jobs:
           $dotnetInfo = (dotnet --info | Select-String "Version:|RID:" | ForEach-Object { $_.Line.Trim() }) -join "; "
           $signed = Test-Path build\signing-subject.txt
           @(
-            "NOVA Clean 0.9.0 - BUILD INFO"
+            "NOVA Clean 0.9.1 - BUILD INFO"
             "commit: ${{ github.sha }}"
             "workflow run: ${{ github.run_id }}"
             "built (UTC): $((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))"
@@ -962,7 +1030,7 @@ jobs:
           $marker = if (Test-Path build\release\SIGNED.txt) { "build\release\SIGNED.txt" } else { "build\release\UNSIGNED.txt" }
           $assets = @($installer.FullName, "build\release\SHA256SUMS.txt", "build\release\SBOM.spdx.json", "build\release\BUILD-INFO.txt", $marker)
           foreach ($a in $assets) { if (-not (Test-Path $a)) { throw "Release asset missing: $a" } }
-          $notes = "NOVA Clean $tag - v0.9.0, the Phase 8 FINAL INTEGRATION AND RELEASE QUALIFICATION release - UNSIGNED development build (no code-signing certificate was used; see UNSIGNED.txt). Verify downloads with SHA256SUMS.txt; BUILD-INFO.txt records the build provenance; the SPDX SBOM ships with the release. QUALIFICATION VERDICT: classification ALPHA - confirmed by the Phase 8 qualification report, NOT Beta, NOT Release Candidate, NOT Production. The version is 0.9.0 and not 1.0.0 because the evidence does not support Beta: the installer and executables are UNSIGNED (the Authenticode pipeline is wired and inert; the certificate is the owner's purchase decision), the definitions remain the Phase 2 signed SEED (EICAR plus synthetic self-authored families ONLY - no real-world malware coverage), and no licensed independent corpus exists, so NO claim of beating commercial antivirus products is made anywhere in this release. WHAT THIS PHASE DID: (1) COMPLETE INTEGRATION VERIFICATION - every component on the spec list (engine, signature database, full scanner, monitor, ransomware and USB protection, quarantine, remediation, offline recovery, updates manual and online, service, UI, Agent API, tunnel supervisor, installer, uninstaller) was traced to the actual installed product and is exercised by the gate against the installed build; the engine-library-only modules (disinfect, behaviour scoring reference, agent protocol reference, the Rust quarantine store, the batch-scan orchestration, the program-update apply path) are NOT part of the shipped product, are documented as such in docs/ARCHITECTURE.md, and no product surface claims them; the operator CLI and the definitions signing tool are never shipped in the installer. (2) THE GATE GREW A PHASE 8 SECURITY SECTION, run against the installed product under the offline egress block: an unknown IPC command was refused with unknown_command (dispatch fails closed); the install pairing token presented directly as an Agent API session bearer was refused 401 while a genuinely paired session answered 200, and a garbage bearer was refused 401; after the owner rotated the install token over IPC, the previously paired (stolen) session was refused 401 and the old pairing token could no longer pair; a consented remediation plan executed exactly once (200) - a fabricated plan id was refused (403) and replaying the consumed plan was refused (403); one flipped byte in a stored quarantine object made restore refuse with an integrity error, restoring nothing and keeping the item; and the service process was killed UNGRACEFULLY (taskkill /F) - the SCM failure actions set by the installer restarted it, it answered IPC health with the monitor running, and an EICAR file planted in the watched folder during the downtime was quarantined by the post-crash reconciliation sweep. New unit tests cover the same theft and rotation scenarios at store level. (3) DETECTION EVALUATION, measured fresh on the controlled corpus that legitimately exists (no licensed independent corpus exists): signed seed definitions 2026.11.29 (3 hash + 6 pattern rules) detected 8/8 synthetic malware fixtures and 2/2 PUA fixtures; the 603-file clean corpus produced ZERO confirmed or PUA false positives (1 heuristic flag, reported separately); archive bombs and malformed archives verdict Partial, never clean; serve-path throughput about 7,958 files/s (32.2 MB/s) on the build VM; the gate's real full scan enumerated about 1.2 million files across 2 volumes before its clean cancel. These numbers measure THIS corpus only. (4) RELEASE REQUIREMENTS: tests pass (Rust engine 142, the full .NET suite including the new Phase 8 security tests, the 37-plus-step gate), dependency audits pass (cargo audit blocking; the engine has zero external crates and the product zero third-party NuGet packages), checksums and SBOM ship, the uninstaller is gate-tested every release, recovery procedures are documented (docs/RECOVERY.md), the privacy position is documented (docs/PRIVACY.md), and false-positive and vulnerability reporting processes are documented (docs/REPORTING.md, SECURITY.md). UNMET, stated plainly: installer signing and executable signing (no certificate), production-grade definitions (seed only), independent validation (none), bootable WinRE/USB recovery media (documented, not built), a live tunnel session from an external network (needs the owner's PC, tunnel creation and DNS - install-time owner actions), and the owner's own-PC install proof of this build. Everything from Phases 1-7 stands and is re-proven by this gate: the offline bundle with egress blocked, Defender state unchanged by install, the verified bundled cloudflared (genuine accepted, tampered refused), the Phase 3 full-scan proofs, the Phase 4 ransomware simulation with zero deletions, the Phase 5 live and offline remediation chains, the Phase 7 agent session and online-update rejections, a valid full-window screenshot of every screen (workflow artifact: nova-clean-0.9.0-screenshots), and the gating uninstall-cleanliness check."
+          $notes = "NOVA Clean $tag - v0.9.1, a single-bug fix release on top of the Phase 8 qualification build (v0.9.0) - UNSIGNED development build (no code-signing certificate was used; see UNSIGNED.txt). Verify downloads with SHA256SUMS.txt; BUILD-INFO.txt records the build provenance; the SPDX SBOM ships with the release. Classification remains ALPHA, as qualified by the Phase 8 report and its v0.9.1 addendum (PHASE-8-ADDENDUM-V091.md). THE BUG: on the owner's own PC, Agent Access never worked - the Agent Access screen showed the listener down and the tunnel never started, while scanning and the rest of the product worked. The installed service's own startup log carried the reason verbatim: at every start the data-directory ACL policy check failed on the logs directory with an 'unexpected Allow ACE' for the owner's own account SID, so the service ran DEGRADED (fail-secure by design: local IPC and scanning continue; the Agent API listener and the tunnel are not started). ROOT CAUSE: the logs directory policy grants CREATOR OWNER FullControl so the interactive user owns and can read back the log files the UI writes there. On a real owner install the data directories are owned by the owner (the elevated installer ran as his admin account), and Windows materializes that CREATOR OWNER entry in the logs directory's own DACL as the owner's SID. v0.9.0's verification did not know that materialized form: it rejected the owner's ACE as unexpected, and its repair could never converge, because re-applying the same policy DACL materializes the same way. Every CI gate run installs as SYSTEM, where CREATOR OWNER materializes as the SYSTEM SID - an ACE the policy already allows - so no gate run could see this bug. THE FIX (DataDirSecurity, the only product code change besides the SCM heartbeat below): for the logs directory only, an Allow FullControl ACE held by the directory's CURRENT OWNER is now accepted as the materialized CREATOR OWNER entry and counts toward that requirement. Nothing else was loosened: any other extra Allow ACE still fails, inheritance must still be disabled, SYSTEM and Administrators FullControl are still required, the Authenticated Users write-only folder-level rule is unchanged, and the policy DACL itself is unchanged, so SYSTEM-owned installs (including this gate) behave exactly as before. REGRESSION COVERAGE: new unit tests pin the materialized shape (an owner-SID FullControl ACE verifies compliant for the logs policy, in place of and alongside CREATOR OWNER; the same ACE on a non-logs directory still fails; an unrelated extra ACE on logs still fails; a weaker-than-FullControl owner ACE does not count). The gate itself now reproduces the owner-install context: a new SMOKE 5.5/6 section stops the service, moves ownership of the installed data tree to the gate's interactive admin user, restarts the service, and asserts the new startup log entries show no ACL policy failure, health does not report degraded, and the Phase 7 scripted agent session passes in that context (re-run through the test-only driver's new --agent-session-only mode). That section was proven against the unfixed code first: the pre-fix release-gate run failed at exactly that section (the run is referenced in the addendum). SECONDARY FIX, from the same owner-PC evidence: the owner's service took about 151 seconds to start (startup log 06:48:58 to 06:51:29), long enough for Start-Service and Restart-Service to report failure while the process later came up. The SCM host now heartbeats START_PENDING with an incrementing checkpoint during initialization, so a slow start is reported as still starting instead of failed. UNCHANGED, stated plainly: the build is still UNSIGNED (the Authenticode pipeline is wired and inert; the certificate is the owner's purchase decision); definitions remain the Phase 2 signed SEED (EICAR plus synthetic self-authored families ONLY - no real-world malware coverage); no licensed independent corpus exists and NO claim of beating commercial antivirus products is made; bootable WinRE/USB recovery media remains documented, not built; and a live tunnel session from an external network is still proven only on the owner's PC (the win-agt.novamail.store tunnel and DNS record were created with the owner on 2026-11-29; the end-to-end session proof lands once this build is installed there). Everything from Phases 1-8 stands and is re-proven by this gate (every Phase 1-8 section, plus the new SMOKE 5.5/6 owner-context section): the offline bundle with egress blocked, Defender state unchanged by install, the verified bundled cloudflared (genuine accepted, tampered refused), the Phase 3 full-scan proofs, the Phase 4 ransomware simulation with zero deletions, the Phase 5 live and offline remediation chains, the Phase 7 agent session and online-update rejections, the Phase 8 security section, a valid full-window screenshot of every screen (workflow artifact: nova-clean-0.9.1-screenshots), and the gating uninstall-cleanliness check."
           gh release create $tag --title "NOVA Clean $tag" --notes $notes $assets
           if ($LASTEXITCODE -ne 0) {
             gh release upload $tag $assets --clobber
