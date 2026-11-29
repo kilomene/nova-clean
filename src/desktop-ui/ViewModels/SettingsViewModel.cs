@@ -41,6 +41,20 @@ public sealed class SettingsViewModel : ViewModelBase
         set { if (Set(ref _cloudReputation, value) && !_loading) _ = SaveBoolAsync("cloudReputation", value); }
     }
 
+    private bool _fullScanIncludeRemovable;
+    public bool FullScanIncludeRemovable
+    {
+        get => _fullScanIncludeRemovable;
+        set { if (Set(ref _fullScanIncludeRemovable, value) && !_loading) _ = SaveBoolAsync("fullScanIncludeRemovable", value); }
+    }
+
+    private bool _scanLowPriority;
+    public bool ScanLowPriority
+    {
+        get => _scanLowPriority;
+        set { if (Set(ref _scanLowPriority, value) && !_loading) _ = SaveBoolAsync("scanLowPriority", value); }
+    }
+
     public ObservableCollection<string> Exclusions { get; } = new ObservableCollection<string>();
 
     private string _newExclusion = "";
@@ -88,6 +102,8 @@ public sealed class SettingsViewModel : ViewModelBase
             ScheduledScanTime = s.ScheduledScanTime;
             CloudReputation = s.CloudReputation;
             BootScanEnabled = s.BootScanEnabled;
+            FullScanIncludeRemovable = s.FullScanIncludeRemovable;
+            ScanLowPriority = s.ScanLowPriority;
             Exclusions.Clear();
             foreach (string e in s.Exclusions) Exclusions.Add(e);
         });
