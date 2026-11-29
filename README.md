@@ -9,15 +9,40 @@ inspection, and (in later phases) behavioural and ransomware monitoring —
 behind a Windows background service, with a WPF desktop application for
 control and reporting.
 
-> **Honest status (Phase 1 — Foundation + UI Kit).** This repository is at
-> Phase 1 of the roadmap in `docs/ARCHITECTURE.md`. What is real today:
-> the Rust detection-engine crate (SHA-256, EICAR test-signature detection,
-> byte-pattern signatures, basic PE header parsing, heuristic scoring) with
-> unit tests; the WPF UI kit (design tokens + component styles + showcase);
-> project structure, docs, and CI. What is **not** done yet: the Windows
-> service host, real-time filesystem monitoring, quarantine UI wiring,
-> signed updates, and the installer. Real-time protection today would be a
-> directory watcher — that is **not** equivalent to a filesystem minifilter
+> **Honest status — version 0.2.0 (post-Phase-1).** What ships today:
+> the Windows service and WPF desktop; IPC over an ACL'd named pipe with
+> per-session client identity and **per-user authorization tiers**
+> (read-only for authenticated local users; privileged commands for
+> SYSTEM, Administrators, or the install-time owner SID only);
+> **real-profile monitoring** — the user-mode FileSystemWatcher monitor
+> and Quick Scan resolve every real user profile's Desktop / Documents /
+> Downloads (plus Startup / Temp where applicable), not the LocalSystem
+> profile; a **journaled, integrity-checked quarantine** (streaming copy,
+> fsynced BEGIN/COMMIT journal, hash-verified restore, neutralised
+> storage, load-time reconciliation); the **Agent API with hash-bound,
+> expiring approvals** (each plan action is bound to a SHA-256 captured
+> at propose time, re-verified at execution, and plans expire after
+> 15 minutes; quarantine restore/delete go through the same
+> consent gate; the install token authenticates pairing only and
+> sessions are required for every other route); **verified-tunnel
+> supervision** (cloudflared is accepted only from the application
+> directory and must pass an admin-manifest SHA-256 check plus an
+> Authenticode check before every launch — never from PATH or the data
+> directory); and an **installer with data-dir ACLs** (SYSTEM +
+> Administrators on `%ProgramData%\NovaClean`, re-validated by the
+> service at startup, failing securely — no Agent API, no tunnel — when
+> the DACL is out of policy). Honest scan accounting ships too: errored,
+> inaccessible, excluded and partially scanned counts, a
+> `completed-with-errors` terminal state, and a distinct partial verdict
+> for archives that could not be fully inspected (never "clean").
+> What does **NOT** ship: a **real signature database — that is
+> Phase 2's deliverable** (the shipped scan path uses the engine's
+> built-in pattern rules, today the EICAR test pattern only, plus
+> heuristic scoring; "suspicious" is not "confirmed malware");
+> **update download/apply** (the service only verifies a manually placed
+> update manifest locally; nothing is downloaded, applied, or rolled
+> back); and **kernel anything** — real-time protection is a user-mode
+> directory watcher, **not** equivalent to a filesystem minifilter
 > driver, and NOVA Clean does not claim that it is. No kernel driver is
 > shipped, and no unsigned driver will ever be installed.
 
