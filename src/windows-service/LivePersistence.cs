@@ -761,6 +761,23 @@ public static class LivePersistence
             if (n <= 0) break;
             read += n;
         }
+        return DecodeText(buffer, read);
+    }
+
+    /// <summary>BOM-aware decoding for bounded file reads. Encoding MUST
+    /// be detected, not assumed: Windows task files are UTF-16LE (BOM
+    /// FF FE), and decoding them as UTF-8 turns the XML into NUL-strewn
+    /// garbage whose parse fails silently — the live task collector was
+    /// blind to every real task file until the Phase 5 gate planted one
+    /// and the remediation plan came back without it. Internal for tests.</summary>
+    internal static string DecodeText(byte[] buffer, int read)
+    {
+        if (read >= 2 && buffer[0] == 0xFF && buffer[1] == 0xFE)
+            return System.Text.Encoding.Unicode.GetString(buffer, 2, read - 2);
+        if (read >= 2 && buffer[0] == 0xFE && buffer[1] == 0xFF)
+            return System.Text.Encoding.BigEndianUnicode.GetString(buffer, 2, read - 2);
+        if (read >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF)
+            return System.Text.Encoding.UTF8.GetString(buffer, 3, read - 3);
         return System.Text.Encoding.UTF8.GetString(buffer, 0, read);
     }
 }
