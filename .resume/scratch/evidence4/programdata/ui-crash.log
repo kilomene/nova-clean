@@ -1,8 +1,0 @@
-==== 2026-11-28 23:23:14 +00:00 [UI thread] ====
-System.ArgumentNullException: Value cannot be null. (Parameter 'value')
-   at System.Windows.Application.set_StartupUri(Uri value)
-   at NovaClean.Desktop.App.OnStartup(StartupEventArgs e) in D:\a\nova-clean\nova-clean\src\desktop-ui\App.xaml.cs:line 55
-   at System.Windows.Application.<.ctor>b__1_0(Object unused)
-   at System.Windows.Threading.ExceptionWrapper.InternalRealCall(Delegate callback, Object args, Int32 numArgs)
-   at System.Windows.Threading.ExceptionWrapper.TryCatchWhen(Object source, Delegate callback, Object args, Int32 numArgs, Delegate catchHandler)
-

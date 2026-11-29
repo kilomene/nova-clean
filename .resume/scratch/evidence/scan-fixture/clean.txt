@@ -1,1 +1,0 @@
-A clean text file for the NOVA Clean end-to-end smoke scan.
