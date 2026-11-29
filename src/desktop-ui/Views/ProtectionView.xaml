@@ -20,7 +20,8 @@
           <TextBlock Text="{Binding MonitorDetail}" Style="{StaticResource Nova.Text.Body}" Margin="0,14,0,0"/>
           <TextBlock Text="{Binding WatchedFolders}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,6,0,0"/>
           <TextBlock Text="{Binding MonitorStats}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,6,0,0"/>
-          <TextBlock Text="This is user-mode FileSystemWatcher monitoring. NOVA Clean has no kernel driver or minifilter and cannot intercept files before they are written — and it will not pretend otherwise." Style="{StaticResource Nova.Text.Caption}" Margin="0,10,0,0"/>
+          <TextBlock Text="{Binding RecoveryStats}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,6,0,0"/>
+          <TextBlock Text="This is user-mode layered monitoring (file watching, process-start observation, persistence watch, reconciliation sweeps). NOVA Clean has no kernel driver or minifilter and cannot intercept files before they are written or block a process before it starts — and it will not pretend otherwise." Style="{StaticResource Nova.Text.Caption}" Margin="0,10,0,0"/>
         </StackPanel>
       </Border>
 
@@ -28,6 +29,49 @@
         <StackPanel>
           <TextBlock Text="Ransomware guard" Style="{StaticResource Nova.Text.Heading}"/>
           <TextBlock Text="{Binding GuardDetail}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,8,0,0"/>
+          <TextBlock Text="{Binding GuardScore}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,6,0,0"/>
+          <TextBlock Text="Incidents" Style="{StaticResource Nova.Text.Body}" Margin="0,12,0,0"/>
+          <ItemsControl ItemsSource="{Binding IncidentRows}" Margin="0,6,0,0">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding}" Style="{StaticResource Nova.Text.Mono}" Margin="0,0,0,4"/>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <TextBlock Text="Containment is reactive and reversible: burst files are quarantined (never deleted) and one attributable process may be suspended. Full incident records with recovery guidance are kept by the service." Style="{StaticResource Nova.Text.Caption}" Margin="0,8,0,0"/>
+        </StackPanel>
+      </Border>
+
+      <Border Style="{StaticResource Nova.Card}" Margin="0,16,0,0">
+        <StackPanel>
+          <TextBlock Text="Removable media (USB)" Style="{StaticResource Nova.Text.Heading}"/>
+          <TextBlock Text="{Binding UsbDetail}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,8,0,0"/>
+          <ItemsControl ItemsSource="{Binding UsbVolumes}" Margin="0,8,0,0">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                  <TextBlock Text="{Binding Text}" Style="{StaticResource Nova.Text.Mono}" VerticalAlignment="Center"/>
+                  <Button Content="Immunize" Style="{StaticResource Nova.Button.Ghost}" Margin="10,0,0,0"
+                          Command="{Binding DataContext.ImmunizeCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding Root}"/>
+                </StackPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <ItemsControl ItemsSource="{Binding UsbScanRows}" Margin="0,4,0,0">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding}" Style="{StaticResource Nova.Text.Mono}" Margin="0,0,0,4"/>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+
+      <Border Style="{StaticResource Nova.Card}" Margin="0,16,0,0">
+        <StackPanel>
+          <TextBlock Text="Self-protection" Style="{StaticResource Nova.Text.Heading}"/>
+          <TextBlock Text="{Binding SelfProtectionDetail}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,8,0,0"/>
+          <TextBlock Text="The service verifies its own binaries, the engine, the desktop app and the definitions package against an HMAC-protected integrity baseline at every start. This detects tampering; it does not hide the service, and administrators can always recover or uninstall normally." Style="{StaticResource Nova.Text.Caption}" Margin="0,8,0,0"/>
         </StackPanel>
       </Border>
 
