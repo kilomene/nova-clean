@@ -7,6 +7,13 @@
 //!                                 the engine's HMAC verifier; prints
 //!                                 "update_manifest=valid" (exit 0) or
 //!                                 "update_manifest=invalid error=<e>" (exit 2)
+//!   nova-clean-engine verify-signed-doc <file>
+//!                              -> verifies a signed document (see
+//!                                 signed_doc.rs) against the compiled-in
+//!                                 release public key (the definitions
+//!                                 key); prints "signed_doc=valid" (exit 0)
+//!                                 or "signed_doc=invalid error=<e>"
+//!                                 (exit 2)
 //!   nova-clean-engine scan-file <path> [--defs-dir <dir>]
 //!                              -> prints ONE JSON object:
 //!        {"verdict":"clean"|"malicious"|"pua"|"suspicious"|"partial"|"error",
@@ -24,7 +31,17 @@
 //!                                 with one JSON line on stdout. The
 //!                                 definitions database is loaded ONCE from
 //!                                 the defs dir (verified, Ed25519) instead
-//!                                 of per file.
+//!                                 of per file. Phase 5 adds two
+//!                                 remediation commands (see snapshot.rs
+//!                                 for the exact wire contract):
+//!                                 "remediation-trace <json>" builds the
+//!                                 trace map + plan over a service-collected
+//!                                 platform snapshot, and
+//!                                 "remediation-verify <json>" reports the
+//!                                 traces still remaining in a snapshot.
+//!                                 Malformed remediation requests answer
+//!                                 {"ok":false,"error":"..."} and never
+//!                                 break the session.
 //!   nova-clean-engine defs-info [--defs-dir <dir>]
 //!                              -> prints the definitions status JSON.
 //!   nova-clean-engine defs-apply <package-file> [--defs-dir <dir>]
@@ -228,6 +245,16 @@ fn scan_one(path: &str, active: &ActiveDb) -> Result<String, u8> {
     Ok(scan_json(&r, active))
 }
 
+/// Extract the JSON argument of a remediation serve command: accepts
+/// "<cmd> <json>" and a bare "<cmd>" (empty argument, which the handler
+/// reports as a malformed request instead of an unknown command).
+fn remediation_arg<'a>(line: &'a str, cmd: &str) -> Option<&'a str> {
+    if line == cmd {
+        return Some("");
+    }
+    line.strip_prefix(cmd)?.strip_prefix(' ')
+}
+
 fn serve(defs_dir: Option<PathBuf>) -> ExitCode {
     let mut active = load_active_db(defs_dir.as_deref());
     let stdin = std::io::stdin();
@@ -246,6 +273,18 @@ fn serve(defs_dir: Option<PathBuf>) -> ExitCode {
         } else if line == "reload-defs" {
             active = load_active_db(defs_dir.as_deref());
             let _ = writeln!(out, "{}", defs_status_json(&active));
+        } else if let Some(json) = remediation_arg(&line, "remediation-trace") {
+            let _ = writeln!(
+                out,
+                "{}",
+                novaclean_engine::snapshot::remediation_trace_response(json)
+            );
+        } else if let Some(json) = remediation_arg(&line, "remediation-verify") {
+            let _ = writeln!(
+                out,
+                "{}",
+                novaclean_engine::snapshot::remediation_verify_response(json)
+            );
         } else if let Some(path) = line.strip_prefix("scan-file ") {
             match scan_one(path, &active) {
                 Ok(json) => {
@@ -288,6 +327,26 @@ fn main() -> ExitCode {
                 }
                 Err(e) => {
                     println!("update_manifest=invalid error={e}");
+                    ExitCode::from(2)
+                }
+            }
+        }
+        Some("verify-signed-doc") => {
+            let Some(file) = args.get(2) else {
+                eprintln!("usage: nova-clean-engine verify-signed-doc <file>");
+                return ExitCode::from(64);
+            };
+            let text = std::fs::read_to_string(file).unwrap_or_default();
+            match novaclean_engine::signed_doc::verify_document(
+                &text,
+                &novaclean_engine::defdb::defs_public_key(),
+            ) {
+                Ok(_) => {
+                    println!("signed_doc=valid");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    println!("signed_doc=invalid error={e}");
                     ExitCode::from(2)
                 }
             }
@@ -357,7 +416,7 @@ fn main() -> ExitCode {
             }
         }
         _ => {
-            eprintln!("usage: nova-clean-engine version | scan-file <path> | serve | defs-info | defs-apply <pkg> | defs-rollback | verify-update <manifest> <key-file>");
+            eprintln!("usage: nova-clean-engine version | scan-file <path> | serve | defs-info | defs-apply <pkg> | defs-rollback | verify-update <manifest> <key-file> | verify-signed-doc <file>");
             ExitCode::from(64)
         }
     }
