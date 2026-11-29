@@ -94,6 +94,35 @@ Center registration was assessed and deliberately NOT performed
 is unchanged by the install. The user-mode ceiling stands: no
 pre-execution or pre-write blocking exists or is claimed.
 
+**Phase 7 (v0.8.0) note:** the online definitions channel (one
+owner-configured source, HTTPS or loopback-HTTP test mocks only, the
+identical signed-package engine path, expired packages refused at
+activation), per-operation agent records (operation id, session
+fingerprint identity, permission level), the completed agent workflow
+(pair, validated scan, investigate, plan, consented execute, report),
+and the honest tunnel state vocabulary are shipped product surface,
+specified in docs/AGENT_ACCESS.md and docs/DEFINITIONS.md. No live
+tunnel session is proven by any release: tunnel creation and the DNS
+record are install-time owner actions.
+
+**Phase 8 (v0.9.0) note:** the final integration and release
+qualification is complete; its full record is the Phase 8
+qualification report in the specs folder. Every component was traced
+to the installed product and is gate-exercised against it; the
+engine-library-only modules (disinfect, behaviour reference,
+agent_proto, the Rust quarantine store, batch-scan orchestration, the
+program-update apply path) are confirmed NOT part of the product and
+are documented as such in docs/ARCHITECTURE.md. The gate gained a
+Phase 8 security section (IPC unknown-command refusal, pairing-token
+and stolen-session refusal after rotation, consent replay refusal,
+quarantine-tamper restore refusal, ungraceful service-crash recovery
+with reconciliation). **Classification: ALPHA** — not Beta, not
+Production. The blockers are named in the qualification report:
+unsigned installer and executables (owner's certificate decision),
+seed-only definitions with no real-world corpus, and no independent
+validation. The version is 0.9.0, not 1.0.0, because the evidence does
+not support a higher classification.
+
 ## v0.1.2 correction — v0.1.1 opened but did not work (owner-found, real PC)
 
 The owner installed `NovaClean-Setup-0.1.1.exe` on his own Dell laptop
