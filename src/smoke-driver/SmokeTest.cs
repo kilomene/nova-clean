@@ -180,9 +180,25 @@ public static class SmokeTest
         /// <summary>With the mock source down, the check reported update-server-unavailable and the active definitions version did not move.</summary>
         public bool P7UpdateServerDownOk { get; set; }
         public string? P7UpdateDetail { get; set; }
-        /// <summary>Tunnel state vocabulary: "disabled" with the tunnel off; "not-configured" with it on and no owner tunnel config present.</summary>
+        /// <summary>Tunnel state vocabulary (v0.9.1 shape): "disabled" with the tunnel off; with it on and the installer-staged fixture config present, the supervisor ENGAGES and its detail never claims the config is missing.</summary>
         public bool P7TunnelVocabularyOk { get; set; }
         public string? P7TunnelStates { get; set; }
+        // ---- v0.9.1 owner-context sections (SMOKE 5.5/6) ----
+        /// <summary>The installer-staged fixture tunnel files were read by the service: config.yml exists in the data dir tunnel folder and the tunnel detail does not claim it is missing.</summary>
+        public bool TunnelFixtureRead { get; set; }
+        public string TunnelFixtureDetail { get; set; } = "";
+        /// <summary>Owner settings batch set via IPC and confirmed by an immediate read-back (set phase).</summary>
+        public bool OwnerSettingsSetOk { get; set; }
+        /// <summary>After a service restart, the owner settings batch still reads back exactly (verify phase) — the settings persistence proof.</summary>
+        public bool OwnerSettingsVerifiedOk { get; set; }
+        public string OwnerSettingsDetail { get; set; } = "";
+        /// <summary>A real Quick Scan through IPC in the owner context completed and the planted EICAR was detected (by the scan, or by the real-time monitor an instant earlier — OwnerScanViaMonitor says which).</summary>
+        public bool OwnerScanOk { get; set; }
+        public int OwnerScanDetections { get; set; }
+        public bool OwnerScanViaMonitor { get; set; }
+        /// <summary>The service checked the online definitions source BY ITSELF after the restart (the loopback mock was fetched with no manual updates.check call, and the service's event log carries the auto-check line).</summary>
+        public bool OwnerAutoCheckOk { get; set; }
+        public string OwnerAutoCheckDetail { get; set; } = "";
         // ---- Phase 8: release-qualification security proofs ----
         public bool Phase8Performed { get; set; }
         /// <summary>An unknown command sent over the real IPC pipe was refused with errorCode unknown_command (dispatch fails closed).</summary>
@@ -261,7 +277,7 @@ public static class SmokeTest
         // interactive admin user) after a service restart, without
         // repeating the whole UI smoke flow.
         if (args.Contains("--agent-session-only"))
-            return await RunAgentSessionOnlyAsync(result, outPath, client);
+            return await RunAgentSessionOnlyAsync(result, outPath, client, ArgValue(args, "--owner-phase") ?? "");
 
         try
         {
@@ -902,11 +918,14 @@ public static class SmokeTest
     /// v0.9.0, where the listener never started and Agent Access never
     /// worked.
     /// </summary>
-    private static async Task<int> RunAgentSessionOnlyAsync(SmokeResult result, string outPath, NovaCleanIpcClient client)
+    private static async Task<int> RunAgentSessionOnlyAsync(SmokeResult result, string outPath, NovaCleanIpcClient client, string ownerPhase)
     {
+        string dataDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NovaClean");
+        HealthResult? health = null;
         try
         {
-            var health = await client.HealthAsync();
+            health = await client.HealthAsync();
             result.ServiceConnected = true;
             result.HealthServiceState = health.ServiceState;
             result.HealthEngineAvailable = health.EngineAvailable;
@@ -921,6 +940,40 @@ public static class SmokeTest
         }
         if (result.ServiceConnected)
         {
+            // v0.9.1 installer law: the fixture tunnel files staged
+            // beside the installer must have been read by the service.
+            try
+            {
+                var agentStatus = await client.AgentStatusAsync();
+                bool configOnDisk = File.Exists(Path.Combine(dataDir, "tunnel", "config.yml"));
+                result.TunnelFixtureDetail = "configOnDisk=" + configOnDisk +
+                    " state=" + agentStatus.TunnelState + " detail=" + agentStatus.TunnelDetail;
+                result.TunnelFixtureRead = configOnDisk &&
+                    !agentStatus.TunnelDetail.Contains("No tunnel config found");
+                Progress("agent-session-only: tunnelFixtureRead=" + result.TunnelFixtureRead);
+            }
+            catch (Exception ex) { result.TunnelFixtureDetail = "agent status failed: " + ex.Message; }
+
+            if (ownerPhase == "set")
+            {
+                try { await RunOwnerSettingsSet(result, client); }
+                catch (Exception ex) { result.Errors.Add("owner settings set phase failed: " + ex.GetType().Name + ": " + ex.Message); }
+            }
+            if (ownerPhase == "verify")
+            {
+                // The auto-check section goes FIRST: its mock must be
+                // listening before the restarted service's start
+                // auto-check fires (~30 s after the service's start).
+                try { await RunOwnerAutoCheck(result, client, dataDir); }
+                catch (Exception ex) { result.Errors.Add("owner auto-check section failed: " + ex.GetType().Name + ": " + ex.Message); }
+                try { await RunOwnerSettingsVerify(result, client); }
+                catch (Exception ex) { result.Errors.Add("owner settings verify phase failed: " + ex.GetType().Name + ": " + ex.Message); }
+                if (health != null)
+                {
+                    try { await RunOwnerQuickScan(result, client, health); }
+                    catch (Exception ex) { result.Errors.Add("owner quick scan section failed: " + ex.GetType().Name + ": " + ex.Message); }
+                }
+            }
             try { await RunPhase7(result, client); }
             catch (Exception ex) { result.Errors.Add("phase7 section failed: " + ex.GetType().Name + ": " + ex.Message); }
             Progress("agent-session-only: session=" + result.P7AgentSessionOk +
@@ -938,6 +991,161 @@ public static class SmokeTest
         return result.Passed ? 0 : 1;
     }
 
+    /// <summary>The owner settings batch: the exact toggles from the
+    /// owner's "settings do not save" report (plus the definitions
+    /// source the auto-check proof needs), set in ONE IPC call.</summary>
+    private static async Task RunOwnerSettingsSet(SmokeResult result, NovaCleanIpcClient client)
+    {
+        await client.SetSettingsAsync(b => b
+            .Set("cloudReputation", true)
+            .Set("scanLowPriority", true)
+            .Set("fullScanIncludeRemovable", true)
+            .Set("scheduledScanEnabled", true)
+            .Set("scheduledScanTime", "03:30")
+            .Set("ransomwareGuardEnabled", false)
+            .Set("usbScanOnConnect", false)
+            .Set("definitionsUpdateUrl", "http://127.0.0.1:47899/defs.db"));
+        var s = await client.GetSettingsAsync();
+        result.OwnerSettingsSetOk = OwnerSettingsBatchMatches(s, out string detail);
+        result.OwnerSettingsDetail = "set-phase immediate read-back: " + detail;
+        if (!result.OwnerSettingsSetOk)
+            result.Errors.Add("owner settings set phase: " + detail);
+        Progress("owner settings set: ok=" + result.OwnerSettingsSetOk + " " + detail);
+    }
+
+    private static async Task RunOwnerSettingsVerify(SmokeResult result, NovaCleanIpcClient client)
+    {
+        var s = await client.GetSettingsAsync();
+        result.OwnerSettingsVerifiedOk = OwnerSettingsBatchMatches(s, out string detail);
+        result.OwnerSettingsDetail = "verify-phase read-back after service restart: " + detail;
+        if (!result.OwnerSettingsVerifiedOk)
+            result.Errors.Add("owner settings verify phase: " + detail);
+        Progress("owner settings verify: ok=" + result.OwnerSettingsVerifiedOk + " " + detail);
+    }
+
+    private static bool OwnerSettingsBatchMatches(SettingsDto s, out string detail)
+    {
+        var bad = new List<string>();
+        if (!s.CloudReputation) bad.Add("cloudReputation!=true");
+        if (!s.ScanLowPriority) bad.Add("scanLowPriority!=true");
+        if (!s.FullScanIncludeRemovable) bad.Add("fullScanIncludeRemovable!=true");
+        if (!s.ScheduledScanEnabled) bad.Add("scheduledScanEnabled!=true");
+        if (s.ScheduledScanTime != "03:30") bad.Add("scheduledScanTime!=" + s.ScheduledScanTime);
+        if (s.RansomwareGuardEnabled) bad.Add("ransomwareGuardEnabled!=false");
+        if (s.UsbScanOnConnect) bad.Add("usbScanOnConnect!=false");
+        if (s.DefinitionsUpdateUrl != "http://127.0.0.1:47899/defs.db") bad.Add("definitionsUpdateUrl mismatch");
+        detail = bad.Count == 0 ? "all 8 values match" : "mismatches: " + string.Join(", ", bad);
+        return bad.Count == 0;
+    }
+
+    /// <summary>
+    /// v0.9.1 online half of the owner's law (internet wraps around
+    /// everything): with the source configured by the set phase and
+    /// the service freshly restarted by the gate, the service must
+    /// fetch the loopback mock BY ITSELF — this section never calls
+    /// updates.check. Proof is twofold: the mock records the fetch,
+    /// and the service's own event log carries the auto-check line.
+    /// </summary>
+    private static async Task RunOwnerAutoCheck(SmokeResult result, NovaCleanIpcClient client, string dataDir)
+    {
+        string activeDefs = File.ReadAllText(Path.Combine(dataDir, "definitions", "defs.db"));
+        int hits = 0;
+        using var mock = new HttpListener();
+        mock.Prefixes.Add("http://127.0.0.1:47899/");
+        mock.Start();
+        _ = Task.Run(delegate
+        {
+            while (mock.IsListening)
+            {
+                try
+                {
+                    var ctx = mock.GetContext();
+                    Interlocked.Increment(ref hits);
+                    byte[] payload = Encoding.UTF8.GetBytes(activeDefs);
+                    ctx.Response.StatusCode = 200;
+                    ctx.Response.ContentLength64 = payload.Length;
+                    ctx.Response.OutputStream.Write(payload, 0, payload.Length);
+                    ctx.Response.OutputStream.Close();
+                }
+                catch (Exception) { return; }
+            }
+        });
+        var deadline = DateTime.UtcNow.AddSeconds(180);
+        while (DateTime.UtcNow < deadline && Volatile.Read(ref hits) == 0)
+            await Task.Delay(1000);
+        string logLine = "";
+        var evDeadline = DateTime.UtcNow.AddSeconds(90);
+        while (DateTime.UtcNow < evDeadline && logLine.Length == 0)
+        {
+            try
+            {
+                var ev = await client.EventsListAsync(0, "update");
+                var hit = ev.Events.LastOrDefault(e => e.Message.Contains("auto-check"));
+                if (hit != null) logLine = hit.Message;
+            }
+            catch (Exception) { }
+            if (logLine.Length == 0) await Task.Delay(2000);
+        }
+        result.OwnerAutoCheckOk = hits > 0 && logLine.Length > 0;
+        result.OwnerAutoCheckDetail = "mockHits=" + hits + "; service event log: " +
+            (logLine.Length > 0 ? logLine : "(no auto-check line found)");
+        if (!result.OwnerAutoCheckOk)
+            result.Errors.Add("owner auto-check: " + result.OwnerAutoCheckDetail);
+        Progress("owner auto-check: ok=" + result.OwnerAutoCheckOk + " " + result.OwnerAutoCheckDetail);
+        try { mock.Stop(); } catch (Exception) { }
+    }
+
+    /// <summary>
+    /// v0.9.1: one real Quick Scan through IPC in the owner context.
+    /// The EICAR is planted in a watched folder (which is also a
+    /// quick-scan root); success = the scan completes and the planted
+    /// file was detected — by the scan itself, or by the real-time
+    /// monitor an instant earlier (recorded honestly in
+    /// OwnerScanViaMonitor).
+    /// </summary>
+    private static async Task RunOwnerQuickScan(SmokeResult result, NovaCleanIpcClient client, HealthResult health)
+    {
+        if (health.Monitor.WatchedFolders.Length == 0)
+        {
+            result.Errors.Add("owner quick scan: the monitor reports no watched folders to plant into");
+            return;
+        }
+        string folder = health.Monitor.WatchedFolders[0];
+        string planted = Path.Combine(folder, "eicar-ownerctx-scan.com");
+        File.WriteAllText(planted, Eicar);
+        await client.StartScanAsync("quick", null);
+        var deadline = DateTime.UtcNow.AddSeconds(420);
+        ScanStatusResult? final = null;
+        while (DateTime.UtcNow < deadline)
+        {
+            final = await client.ScanStatusAsync();
+            if (final.State != "running") break;
+            await Task.Delay(1500);
+        }
+        if (final == null || final.State == "running")
+        {
+            result.Errors.Add("owner quick scan did not finish within 420s");
+            return;
+        }
+        result.OwnerScanDetections = final.Detections.Length;
+        bool byScan = final.Detections.Any(d =>
+            d.Path.IndexOf("eicar-ownerctx", StringComparison.OrdinalIgnoreCase) >= 0);
+        bool byMonitor = false;
+        if (!byScan)
+        {
+            var q = await client.QuarantineListAsync();
+            byMonitor = q.Items.Any(i =>
+                i.OriginalPath.IndexOf("eicar-ownerctx", StringComparison.OrdinalIgnoreCase) >= 0);
+        }
+        result.OwnerScanViaMonitor = byMonitor && !byScan;
+        result.OwnerScanOk = (final.State == "completed" || final.State == "completed-with-errors") && (byScan || byMonitor);
+        if (!result.OwnerScanOk)
+            result.Errors.Add("owner quick scan: state=" + final.State + " detections=" + final.Detections.Length +
+                " eicarByScan=" + byScan + " eicarByMonitor=" + byMonitor);
+        Progress("owner quick scan: state=" + final.State + " detections=" + final.Detections.Length +
+            " byScan=" + byScan + " byMonitor=" + byMonitor);
+    }
+
     private static async Task RunPhase7(SmokeResult result, NovaCleanIpcClient client)
     {
         result.Phase7Performed = true;
@@ -949,27 +1157,44 @@ public static class SmokeTest
         try
         {
             // ---------- A. tunnel vocabulary ----------
+            // v0.9.1 shape: Agent Access + tunnel are ON by default and
+            // the gate's installer staged fixture tunnel files, so the
+            // proof is: owner turns the tunnel OFF -> "disabled"; owner
+            // turns it ON with the fixture config present -> the
+            // supervisor ENGAGES (any live state) and its detail must
+            // NOT claim the config is missing — the installer placed it.
             var states = new List<string>();
-            var st0 = await client.AgentStatusAsync();
-            states.Add("off:" + st0.TunnelState);
-            bool disabledOk = st0.TunnelState == "disabled";
             string configPath = Path.Combine(dataDir, "tunnel", "config.yml");
-            bool configAbsent = !File.Exists(configPath);
+            bool configPresent = File.Exists(configPath);
             await client.SetSettingsAsync(b => b
                 .Set("agentAccessEnabled", true)
-                .Set("agentTunnelEnabled", true));
-            bool notConfigured = false;
-            var vocabDeadline = DateTime.UtcNow.AddSeconds(30);
-            while (DateTime.UtcNow < vocabDeadline && !notConfigured)
+                .Set("agentTunnelEnabled", false));
+            bool disabledOk = false;
+            var offDeadline = DateTime.UtcNow.AddSeconds(30);
+            while (DateTime.UtcNow < offDeadline && !disabledOk)
+            {
+                var st = await client.AgentStatusAsync();
+                if (!states.Contains("off:" + st.TunnelState)) states.Add("off:" + st.TunnelState);
+                if (st.TunnelState == "disabled") disabledOk = true;
+                else await Task.Delay(500);
+            }
+            await client.SetSettingsAsync(b => b.Set("agentTunnelEnabled", true));
+            bool engagedOk = false;
+            string engagedDetail = "";
+            var onDeadline = DateTime.UtcNow.AddSeconds(45);
+            while (DateTime.UtcNow < onDeadline && !engagedOk)
             {
                 var st = await client.AgentStatusAsync();
                 if (!states.Contains("on:" + st.TunnelState)) states.Add("on:" + st.TunnelState);
-                if (st.TunnelState == "not-configured") notConfigured = true;
+                engagedDetail = st.TunnelDetail;
+                if (st.TunnelState != "disabled" && !st.TunnelDetail.Contains("No tunnel config found"))
+                    engagedOk = true;
                 else await Task.Delay(500);
             }
             await client.SetSettingsAsync(b => b.Set("agentTunnelEnabled", false));
-            result.P7TunnelStates = string.Join(" | ", states) + " configAbsent=" + configAbsent;
-            result.P7TunnelVocabularyOk = disabledOk && configAbsent && notConfigured;
+            result.P7TunnelStates = string.Join(" | ", states) + " configPresent=" + configPresent +
+                " engagedDetail=" + engagedDetail;
+            result.P7TunnelVocabularyOk = disabledOk && configPresent && engagedOk;
 
             // ---------- B. online definitions via a loopback mock ----------
             string activeDefsPath = Path.Combine(dataDir, "definitions", "defs.db");
