@@ -15,6 +15,11 @@ pub enum Verdict {
     MediumSuspicion,
     LowAnomaly,
     Unknown,
+    /// The file was inspected but some of its contents could NOT be
+    /// inspected (archive entries unscanned, or the archive layer was
+    /// suppressed by the depth cap). A partial result is NEVER clean:
+    /// reporting it as clean would overstate coverage (P1-022).
+    Partial,
 }
 
 #[derive(Debug, Clone)]
@@ -24,6 +29,9 @@ pub struct ArchiveScanSummary {
     pub entries_unscanned: usize,
     pub inner_detections: Vec<(String, String)>, // (entry path, threat name)
     pub bomb_suspected: bool,
+    /// True when this file IS an archive but the depth cap suppressed the
+    /// archive layer entirely, so none of its entries were inspected.
+    pub depth_suppressed: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -48,8 +56,20 @@ fn verdict_from_score(score: u32) -> Verdict {
 }
 
 /// Scan in-memory bytes against the built-in rules (compat entry point).
+/// Uses the REAL current unix day so signature-rule expiry works on every
+/// path that goes through here (P1-026) — previously this passed day 0,
+/// which made every expiry date lie in the future forever.
 pub fn scan_bytes(bytes: &[u8], file_name: &str) -> ScanResult {
-    scan_bytes_with_db(bytes, file_name, &SignatureDb::builtin(), 0)
+    scan_bytes_with_db(bytes, file_name, &SignatureDb::builtin(), today_unix_day())
+}
+
+/// The real current unix day (days since the epoch), as the CLI and the
+/// update verifier already compute it.
+pub fn today_unix_day() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() / 86_400)
+        .unwrap_or(0)
 }
 
 /// Full layered scan against an explicit signature database.
@@ -119,8 +139,10 @@ fn scan_inner(
                 entries_unscanned: 0,
                 inner_detections: Vec::new(),
                 bomb_suspected: rep.bomb_suspected,
+                depth_suppressed: false,
             };
             let mut worst: Option<ScanResult> = None;
+            let mut inner_partial = false;
             for entry in &rep.entries {
                 match entry.status {
                     EntryStatus::Extracted => {
@@ -133,6 +155,12 @@ fn scan_inner(
                             depth + 1,
                             limits,
                         );
+                        if inner.verdict == Verdict::Partial {
+                            // The entry was extracted but its own contents
+                            // were not fully inspected (nested archive) —
+                            // the outer archive is therefore partial too.
+                            inner_partial = true;
+                        }
                         if inner.verdict == Verdict::ConfirmedMalware {
                             summary.inner_detections.push((
                                 entry.path.clone(),
@@ -151,8 +179,26 @@ fn scan_inner(
                 w.archive = Some(summary);
                 return w;
             }
+            if inner_partial && summary.entries_unscanned == 0 && !summary.depth_suppressed {
+                // Represent a partially-scanned inner entry in the summary so
+                // the partial verdict below (and any caller reading the
+                // summary) can see coverage was incomplete.
+                summary.entries_unscanned += 1;
+            }
             archive_summary = Some(summary);
         }
+    } else if archive::is_archive(bytes).is_some() {
+        // Depth cap reached: this file IS an archive but the archive layer
+        // is suppressed, so NONE of its entries were inspected. That must
+        // surface as a partial scan, never as clean (P1-022).
+        archive_summary = Some(ArchiveScanSummary {
+            format: archive::is_archive(bytes).unwrap_or("archive").to_string(),
+            entries_extracted: 0,
+            entries_unscanned: 0,
+            inner_detections: Vec::new(),
+            bomb_suspected: false,
+            depth_suppressed: true,
+        });
     }
 
     // No inner archive detection: fall back to the whole-file signature
@@ -166,16 +212,33 @@ fn scan_inner(
         return m;
     }
 
-    let verdict = verdict_from_score(heuristic.score);
+    // Partial-coverage rule (P1-022): if any archive entry went unscanned,
+    // or the depth cap suppressed the archive layer, the verdict is the
+    // distinct Partial outcome — never Clean, whatever the heuristic score
+    // says. A positive heuristic score still outranks Partial (the file was
+    // flagged on its own bytes), but a zero score must not become "clean".
+    let partially_scanned = archive_summary
+        .as_ref()
+        .map(|a| a.entries_unscanned > 0 || a.depth_suppressed)
+        .unwrap_or(false);
+    let score_verdict = verdict_from_score(heuristic.score);
+    let verdict = if partially_scanned && score_verdict == Verdict::Clean {
+        Verdict::Partial
+    } else {
+        score_verdict
+    };
+    let detection_method = if heuristic.score > 0 {
+        Some("heuristic".into())
+    } else if verdict == Verdict::Partial {
+        Some("archive-partial".into())
+    } else {
+        None
+    };
     ScanResult {
         sha256: digest,
         verdict,
         threat_name: None,
-        detection_method: if heuristic.score > 0 {
-            Some("heuristic".into())
-        } else {
-            None
-        },
+        detection_method,
         severity: None,
         heuristic,
         is_pe,
