@@ -17,7 +17,9 @@
 pub mod agent_proto;
 pub mod archive;
 pub mod behaviour;
+pub mod defdb;
 pub mod disinfect;
+pub mod ed25519;
 pub mod hash;
 pub mod heuristics;
 pub mod inflate;
@@ -28,6 +30,7 @@ pub mod scan;
 pub mod scan_cache;
 pub mod scanner;
 pub mod scripts;
+pub mod sha512;
 pub mod signatures;
 pub mod updates;
 
