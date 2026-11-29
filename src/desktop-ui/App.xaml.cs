@@ -31,11 +31,14 @@ public partial class App : Application
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
     }
 
-    /// <summary>True while the hidden CI smoke mode (--smoke-test) runs: errors
-    /// are logged and reported in smoke-result.json, never shown as dialogs
-    /// (a modal dialog in the CI runner's non-interactive session would hang
-    /// the gate instead of failing it).</summary>
-    public static bool SmokeMode { get; private set; }
+    /// <summary>True while the separate CI smoke driver executable
+    /// (src/smoke-driver, P1-028) runs the smoke flow through this App
+    /// instance: errors are logged and reported in smoke-result.json, never
+    /// shown as dialogs (a modal dialog in the CI runner's non-interactive
+    /// session would hang the gate instead of failing it). The shipped
+    /// NovaClean.exe has no smoke mode of its own; only the test driver
+    /// sets this.</summary>
+    public static bool SmokeMode { get; set; }
 
     public App()
     {
@@ -51,36 +54,19 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        if (Array.IndexOf(e.Args, "--smoke-test") >= 0)
-        {
-            SmokeMode = true;
-            WriteStartupTrace("smoke mode: gated smoke test starting");
-            _ = RunSmokeAsync(e.Args);
-            return;
-        }
-        // The shell is created here, not via StartupUri: the smoke branch
-        // originally tried `StartupUri = null` to suppress it, and the WPF
+        // The shell is created here, not via StartupUri: an earlier smoke
+        // branch tried `StartupUri = null` to suppress it, and the WPF
         // setter throws ArgumentNullException for null — that one line is
-        // what killed or hung every v0.1.2 CI smoke attempt (the exception
-        // fired before the smoke driver ever started). App.xaml therefore
-        // declares no StartupUri, and this is the single window-creation
-        // path for both modes.
+        // what killed or hung every v0.1.2 CI smoke attempt. App.xaml
+        // therefore declares no StartupUri, and this is the single
+        // window-creation path. There is no --smoke-test branch here
+        // (P1-028): the smoke flow lives in the separate test-only
+        // executable src/smoke-driver, which bootstraps this App class
+        // itself and never calls Run()/OnStartup.
         var window = new Views.MainWindow();
         MainWindow = window;
         window.Show();
         WriteStartupTrace("OnStartup completed (main window shown)");
-    }
-
-    private async Task RunSmokeAsync(string[] args)
-    {
-        int code;
-        try { code = await SmokeTest.RunAsync(args); }
-        catch (Exception ex)
-        {
-            WriteCrashLog("smoke mode failure", ex);
-            code = 3;
-        }
-        Shutdown(code);
     }
 
     /// <summary>Startup breadcrumb log: %ProgramData%\NovaClean\logs\ui-startup.log.</summary>
