@@ -25,14 +25,27 @@ public static class Program
         NovaClean.Desktop.App.WriteStartupTrace("smoke driver: gated smoke test starting (separate test executable, P1-028)");
 
         int code = 3;
-        var run = SmokeTest.RunAsync(args);
-        _ = run.ContinueWith(t =>
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        // Start the smoke flow ON the dispatcher thread, inside the pump:
+        // its awaits must capture the DispatcherSynchronizationContext so
+        // continuations (window/view creation) return to this STA thread —
+        // the role Application.Run played when the flow was hosted in the
+        // app. Starting it before Dispatcher.Run() leaves continuations on
+        // MTA threadpool threads and the first FrameworkElement creation
+        // throws "The calling thread must be STA" (v0.2.0 gate, attempt 1).
+        _ = dispatcher.InvokeAsync(async () =>
         {
-            code = t.Status == TaskStatus.RanToCompletion ? t.Result : 3;
-            if (t.IsFaulted && t.Exception != null)
-                NovaClean.Desktop.App.WriteCrashLog("smoke driver failure", t.Exception);
-            Dispatcher.CurrentDispatcher.BeginInvokeShutdown(DispatcherPriority.Background);
-        }, TaskScheduler.FromCurrentSynchronizationContext());
+            try
+            {
+                code = await SmokeTest.RunAsync(args);
+            }
+            catch (Exception ex)
+            {
+                NovaClean.Desktop.App.WriteCrashLog("smoke driver failure", ex);
+                code = 3;
+            }
+            dispatcher.BeginInvokeShutdown(DispatcherPriority.Background);
+        });
 
         // Pump the dispatcher until the smoke flow finishes and requests
         // shutdown (the role Application.Run would normally play, minus
