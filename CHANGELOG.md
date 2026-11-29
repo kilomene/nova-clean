@@ -2,6 +2,47 @@
 
 All notable changes to NOVA Clean are documented here.
 
+## [0.7.0] — Phase 6 — complete offline installer & release engineering
+
+- **Complete offline bundle.** The installer contains everything with
+  zero network at install or first run: desktop, service, engine, the
+  self-contained .NET 8 runtime, the signed seed definitions, the
+  recovery components, the definitions verification key, and an offline
+  documentation set (installed into `{app}\docs\`). The release gate
+  proves it: install, first start and the full product proof suite run
+  with outbound network **blocked** for the installer and every product
+  executable.
+- **cloudflared bundled as a verified optional component.** The
+  official cloudflared 2026.11.2 binary (Cloudflare, Inc., Apache-2.0)
+  is fetched at build time only, pinned by SHA-256
+  (`src/installer/cloudflared.pin.txt`), Authenticode-validated in the
+  pipeline, installed into `{app}\cloudflared\` with a hash manifest,
+  and re-verified by the service before every launch. The gate proves
+  the genuine copy is accepted and a byte-tampered copy is refused
+  with a SHA-256 mismatch. Nothing is downloaded at install time or
+  runtime.
+- **Honest offline first start.** The Updates screen shows the
+  online-intelligence state plainly — unavailable in this build, not
+  an error — while local protection runs fully on the bundled,
+  signature-verified definitions.
+- **Installation validation completed.** Windows 10+ / x64 / UAC
+  elevation are enforced by the installer; the uninstall contract now
+  covers every data file the service creates (five were previously
+  left behind: quarantine journal, protection incidents, integrity
+  baseline, recovery state, scan checkpoint), pinned by a new
+  contract test; the gate ends with a gating uninstall-cleanliness
+  check whose only allowed leftover is the documented quarantine keep.
+- **Release engineering.** SPDX 2.3 SBOM ships as a release asset and
+  inside the installed docs; `docs/DEPENDENCY_INVENTORY.md` +
+  `dependencies.json` record every component (version, source,
+  license, architecture, location, offline/optional/bundled);
+  `BUILD-INFO.txt` records provenance; the Authenticode pipeline is
+  wired and inert without the owner's certificate (secrets
+  `WINDOWS_CERT_PFX_BASE64` / `WINDOWS_CERT_PASSWORD`), shipping
+  `SIGNED.txt` when a certificate actually signs and `UNSIGNED.txt`
+  otherwise. Reproducibility position stated honestly in
+  `docs/REPRODUCIBLE_BUILD.md`.
+
 ## [0.6.0] — Phase 5 — offline recovery & trusted remediation
 
 - **Persistence investigation (live + offline).** Services, drivers,
