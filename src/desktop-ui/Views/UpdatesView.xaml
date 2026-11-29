@@ -27,11 +27,15 @@
                 <TextBlock Text="Service: " Style="{StaticResource Nova.Text.BodySecondary}"/>
                 <TextBlock Text="{Binding ServiceVersion}" Style="{StaticResource Nova.Text.BodySecondary}"/>
               </StackPanel>
+              <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                <TextBlock Text="Online intelligence: " Style="{StaticResource Nova.Text.BodySecondary}"/>
+                <TextBlock Text="{Binding OnlineIntelligence}" Style="{StaticResource Nova.Text.BodySecondary}" TextWrapping="Wrap"/>
+              </StackPanel>
             </StackPanel>
           </StackPanel>
           <Border Style="{StaticResource Nova.Divider}"/>
           <TextBlock Text="{Binding CheckResult}" Style="{StaticResource Nova.Text.Body}"/>
-          <TextBlock Text="Signed-manifest verification lives in the Rust updater. This build ships with no update source configured, so the honest result of a check is 'not configured' — nothing is downloaded from here. A definitions package staged locally by an administrator is verified and applied by the check (signature, version and rollback rules enforced by the engine)." Style="{StaticResource Nova.Text.Caption}" Margin="0,8,0,0"/>
+          <TextBlock Text="A check verifies a definitions package staged locally by an administrator — Ed25519 signature, content hash and monotonic-counter rollback rules, all enforced by the engine — and activates it atomically, keeping the previous package for rollback. This build has no online update source, so with nothing staged the honest result of a check is 'not-configured'. Nothing is downloaded, at install time or here." Style="{StaticResource Nova.Text.Caption}" Margin="0,8,0,0"/>
           <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
             <Button Content="Check for updates" Style="{StaticResource Nova.Button.Primary}" Command="{Binding CheckCommand}" Margin="0,0,8,0"/>
             <Button Content="Refresh" Style="{StaticResource Nova.Button.Secondary}" Command="{Binding RefreshCommand}"/>
