@@ -48,6 +48,22 @@
             </StackPanel>
             <ToggleButton Grid.Column="1" Style="{StaticResource Nova.Toggle}" IsChecked="{Binding CloudReputation}" VerticalAlignment="Center"/>
           </Grid>
+          <Grid Margin="0,12,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <StackPanel>
+              <TextBlock Text="Full Scan: include removable drives" Style="{StaticResource Nova.Text.Body}"/>
+              <TextBlock Text="When off (default), Full Scan covers fixed volumes only and reports removable volumes as skipped by policy in the coverage report. When on, ready USB/removable volumes are scanned too." Style="{StaticResource Nova.Text.Caption}"/>
+            </StackPanel>
+            <ToggleButton Grid.Column="1" Style="{StaticResource Nova.Toggle}" IsChecked="{Binding FullScanIncludeRemovable}" VerticalAlignment="Center"/>
+          </Grid>
+          <Grid Margin="0,12,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <StackPanel>
+              <TextBlock Text="Low-priority scans" Style="{StaticResource Nova.Text.Body}"/>
+              <TextBlock Text="Run scans on a below-normal-priority thread so interactive work stays responsive. Scans take longer; coverage is unchanged." Style="{StaticResource Nova.Text.Caption}"/>
+            </StackPanel>
+            <ToggleButton Grid.Column="1" Style="{StaticResource Nova.Toggle}" IsChecked="{Binding ScanLowPriority}" VerticalAlignment="Center"/>
+          </Grid>
         </StackPanel>
       </Border>
 
