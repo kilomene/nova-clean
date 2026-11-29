@@ -497,7 +497,7 @@ jobs:
           if (-not $r.p5OfflinePendingOk) { throw "SMOKE FAIL: Phase 5 OFFLINE-B pending-boot path failed (verification=$($r.p5OfflinePendingVerification)) - hive persistence must become pending-boot proposals and the honest state partially-remediated" }
           if (-not $r.p5RecoveryVerifyOk) { throw "SMOKE FAIL: the recovery CLI did not verify its components on the installed tree" }
           if (-not $r.p5TamperRefused) { throw "SMOKE FAIL: the recovery CLI ACCEPTED a byte-tampered engine copy - component verification is broken" }
-          "PHASE 5: live chain remediated-verified with traces 0 ($($r.p5LivePlanActions) plan actions), rollback restored persistence from the journal, offline-A remediated-verified traces 0, offline-B hive persistence became pending-boot proposals (state=$($r.p5OfflinePendingVerification)), recovery components verified and the tampered copy refused""
+          "PHASE 5: live chain remediated-verified with traces 0 ($($r.p5LivePlanActions) plan actions), rollback restored persistence from the journal, offline-A remediated-verified traces 0, offline-B hive persistence became pending-boot proposals (state=$($r.p5OfflinePendingVerification)), recovery components verified and the tampered copy refused"
           if (-not $r.scanRunningCapturedMidScan) { throw "SMOKE FAIL: Scan Running screenshot was not captured mid-scan" }
           if (-not $r.quarantineItemPresent) { throw "SMOKE FAIL: the seeded EICAR was not quarantined by the real-time monitor" }
           if ($r.screenshots.Count -ne 9) { throw "SMOKE FAIL: expected 9 screenshots, got $($r.screenshots.Count)" }
