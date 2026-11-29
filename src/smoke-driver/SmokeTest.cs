@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Win32;
 using System.Windows;
@@ -145,6 +146,19 @@ public static class SmokeTest
         public bool P5OfflineOk { get; set; }
         public string? P5OfflinePendingVerification { get; set; }
         public bool P5OfflinePendingOk { get; set; }
+        // ---- Phase 6: offline installer & release engineering proofs ----
+        public bool Phase6Performed { get; set; }
+        /// <summary>The Updates screen's online-intelligence line, read from the real view model against the live service.</summary>
+        public string? P6OnlineIntelligenceText { get; set; }
+        public bool P6OnlineIntelligenceOk { get; set; }
+        /// <summary>The bundled cloudflared component is installed (exe + manifest) and the installed bytes match the manifest.</summary>
+        public bool P6CloudflaredInstalled { get; set; }
+        /// <summary>The service accepted the genuine bundled cloudflared (verification passed; the supervisor started it).</summary>
+        public bool P6CloudflaredGenuineAccepted { get; set; }
+        public string? P6TunnelGenuineStates { get; set; }
+        /// <summary>A byte-tampered copy of the installed cloudflared was REFUSED by the service with a SHA-256 mismatch.</summary>
+        public bool P6CloudflaredTamperRefused { get; set; }
+        public string? P6TunnelTamperDetail { get; set; }
         public List<ShotResult> Screenshots { get; } = new List<ShotResult>();
         public bool CrashLogPresent { get; set; }
         public double WindowWidth { get; set; }
@@ -491,6 +505,37 @@ public static class SmokeTest
 
             await CaptureScreen(result, window, mainVm, "Protection", shotsDir, "protection.png");
             await CaptureScreen(result, window, mainVm, "Updates", shotsDir, "updates.png");
+
+            // ---- Phase 6a. Offline first start, stated honestly: with
+            // the service live, the Updates screen must show the
+            // online-intelligence state as UNAVAILABLE-in-this-build —
+            // plainly, and NOT as an error — while local protection is
+            // fully active. Read from the real view model the capture
+            // just loaded. (The workflow additionally runs this entire
+            // gate with outbound network blocked for the product's
+            // executables; see the OFFLINE steps in release.yml.)
+            result.Phase6Performed = true;
+            try
+            {
+                if (mainVm.CurrentScreen is UserControl updatesView && updatesView.DataContext is UpdatesViewModel updatesVm)
+                {
+                    result.P6OnlineIntelligenceText = updatesVm.OnlineIntelligence;
+                    result.P6OnlineIntelligenceOk =
+                        updatesVm.ServiceState == "Online" &&
+                        updatesVm.OnlineIntelligence.Contains("Unavailable in this build") &&
+                        updatesVm.OnlineIntelligence.Contains("not an error");
+                }
+                else
+                {
+                    result.Errors.Add("phase6: the Updates view model was not the current screen after its capture");
+                }
+            }
+            catch (Exception ex)
+            {
+                result.Errors.Add("phase6 online-intelligence check failed: " + ex.GetType().Name + ": " + ex.Message);
+            }
+            Progress("phase6 online-intelligence: ok=" + result.P6OnlineIntelligenceOk);
+
             await CaptureScreen(result, window, mainVm, "Settings", shotsDir, "settings.png");
             await CaptureScreen(result, window, mainVm, "AgentAccess", shotsDir, "agent-access.png");
 
@@ -571,6 +616,26 @@ public static class SmokeTest
                     " reconciled=" + result.P4ReconciledCount + " usbOk=" + result.P4UsbListOk);
             }
 
+            // ---- Phase 6b. The bundled cloudflared component, exercised
+            // through the REAL service: the installed copy (hash-matched
+            // to its installed manifest) must be ACCEPTED by the tunnel
+            // supervisor's pre-launch verification, and a byte-tampered
+            // copy must be REFUSED with a SHA-256 mismatch. Runs after
+            // every screenshot so the Agent Access screen keeps its
+            // default state in the owner's evidence; all fixture state
+            // is removed again before this section returns.
+            try
+            {
+                await RunPhase6Tunnel(result, client);
+            }
+            catch (Exception ex)
+            {
+                result.Errors.Add("phase6 tunnel exercise failed: " + ex.GetType().Name + ": " + ex.Message);
+            }
+            Progress("phase6 tunnel: installed=" + result.P6CloudflaredInstalled +
+                " genuine=" + result.P6CloudflaredGenuineAccepted +
+                " tamperRefused=" + result.P6CloudflaredTamperRefused);
+
             // ---- 3b. Sidebar alignment invariants ----
             CheckSidebar(result, window);
 
@@ -593,6 +658,8 @@ public static class SmokeTest
                 result.P4ReconcileOk && result.P4UsbListOk && result.P4SelfProtectionOk)) &&
             (!result.Phase5Performed || (result.P5LiveOk && result.P5RollbackOk && result.P5OfflineOk &&
                 result.P5OfflinePendingOk && result.P5RecoveryVerifyOk && result.P5TamperRefused)) &&
+            (!result.Phase6Performed || (result.P6OnlineIntelligenceOk && result.P6CloudflaredInstalled &&
+                result.P6CloudflaredGenuineAccepted && result.P6CloudflaredTamperRefused)) &&
             (!result.QuarantineSeeded || result.QuarantineItemPresent) &&
             (shotsDir == null || (result.Screenshots.Count == 9 && result.Screenshots.All(s => s.Ok))) &&
             !result.CrashLogPresent;
@@ -614,6 +681,154 @@ public static class SmokeTest
         catch (Exception)
         {
             return false;
+        }
+    }
+
+    // ---------------- Phase 6 helpers ----------------
+
+    /// <summary>
+    /// Phase 6 §3 proof, driven through the real service over IPC:
+    ///   1. The installer's bundled cloudflared component must be present
+    ///      at {app}\cloudflared\cloudflared.exe with its manifest, and
+    ///      the installed bytes must hash to the manifest value.
+    ///   2. With a fixture tunnel config in place and Agent Access +
+    ///      tunnel enabled (owner settings, privileged IPC — the same
+    ///      path the UI uses), the supervisor must ACCEPT the genuine
+    ///      binary: verification passes and the process is started. The
+    ///      fixture credentials are bogus, so cloudflared itself will
+    ///      fail to connect and exit — that is expected and irrelevant;
+    ///      what is asserted is that no poll ever reports a verification
+    ///      failure and the supervisor reached a started state.
+    ///   3. One flipped byte in the installed copy must then be REFUSED:
+    ///      state "failed", detail naming the SHA-256 mismatch.
+    ///   Everything is restored afterwards: genuine bytes back (hash
+    ///   re-verified), fixture config removed, both settings off.
+    /// </summary>
+    private static async Task RunPhase6Tunnel(SmokeResult result, NovaCleanIpcClient client)
+    {
+        string appDir = AppContext.BaseDirectory;
+        string exePath = Path.Combine(appDir, "cloudflared", "cloudflared.exe");
+        string manifestPath = Path.Combine(appDir, "cloudflared", "cloudflared.sha256");
+        string dataDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NovaClean");
+        string tunnelDir = Path.Combine(dataDir, "tunnel");
+        string configPath = Path.Combine(tunnelDir, "config.yml");
+        string credsPath = Path.Combine(tunnelDir, "fixture-credentials.json");
+
+        if (!File.Exists(exePath) || !File.Exists(manifestPath))
+        {
+            result.Errors.Add("phase6: bundled cloudflared component missing from the installed tree (" +
+                exePath + " / " + manifestPath + ")");
+            return;
+        }
+        string manifestText = File.ReadAllText(manifestPath);
+        string expected = "";
+        foreach (string token in manifestText.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            if (token.Length == 64) { expected = token.ToLowerInvariant(); break; }
+        byte[] genuineBytes = File.ReadAllBytes(exePath);
+        string installedHash = Convert.ToHexString(SHA256.HashData(genuineBytes)).ToLowerInvariant();
+        result.P6CloudflaredInstalled = expected.Length == 64 && installedHash == expected;
+        if (!result.P6CloudflaredInstalled)
+        {
+            result.Errors.Add("phase6: installed cloudflared hash " + installedHash +
+                " does not match its installed manifest (" + expected + ")");
+            return;
+        }
+
+        bool settingsTouched = false;
+        try
+        {
+            Directory.CreateDirectory(tunnelDir);
+            File.WriteAllText(credsPath,
+                "{\"AccountTag\":\"fixture\",\"TunnelID\":\"00000000-0000-0000-0000-000000000000\",\"TunnelName\":\"fixture\",\"TunnelSecret\":\"Zml4dHVyZS1vbmx5LW5vdC1hLXJlYWwtc2VjcmV0\"}");
+            File.WriteAllText(configPath,
+                "tunnel: 00000000-0000-0000-0000-000000000000\n" +
+                "credentials-file: " + credsPath + "\n" +
+                "ingress:\n" +
+                "  - hostname: win-agt.novamail.store\n" +
+                "    service: http://127.0.0.1:47821\n" +
+                "  - service: http_status:404\n");
+
+            // --- Genuine binary: verification must pass, process starts ---
+            await client.SetSettingsAsync(b => b
+                .Set("agentAccessEnabled", true)
+                .Set("agentTunnelEnabled", true));
+            settingsTouched = true;
+            var seen = new List<string>();
+            bool verificationFailed = false;
+            bool started = false;
+            var deadline = DateTime.UtcNow.AddSeconds(30);
+            while (DateTime.UtcNow < deadline && !verificationFailed && !started)
+            {
+                var status = await client.AgentStatusAsync();
+                string sample = status.TunnelState + " :: " + status.TunnelDetail;
+                if (!seen.Contains(sample)) seen.Add(sample);
+                if (status.TunnelDetail.Contains("verification failed", StringComparison.OrdinalIgnoreCase))
+                    verificationFailed = true;
+                if (status.TunnelState == "process-running" || status.TunnelState == "connected" ||
+                    status.TunnelDetail.Contains("will restart it", StringComparison.OrdinalIgnoreCase))
+                    started = true;
+                if (!started && !verificationFailed) await Task.Delay(500);
+            }
+            result.P6TunnelGenuineStates = string.Join(" | ", seen);
+            result.P6CloudflaredGenuineAccepted = started && !verificationFailed;
+
+            // --- Stop the supervisor before touching the binary ---
+            await client.SetSettingsAsync(b => b.Set("agentTunnelEnabled", false));
+            var stopDeadline = DateTime.UtcNow.AddSeconds(20);
+            while (DateTime.UtcNow < stopDeadline)
+            {
+                var status = await client.AgentStatusAsync();
+                if (status.TunnelState == "stopped" || status.TunnelState == "disabled") break;
+                await Task.Delay(500);
+            }
+
+            // --- Tampered binary: verification must REFUSE it ---
+            byte[] tampered = (byte[])genuineBytes.Clone();
+            tampered[1 << 20] ^= 0xFF;
+            File.WriteAllBytes(exePath, tampered);
+            await client.SetSettingsAsync(b => b.Set("agentTunnelEnabled", true));
+            var tamperDeadline = DateTime.UtcNow.AddSeconds(30);
+            while (DateTime.UtcNow < tamperDeadline && !result.P6CloudflaredTamperRefused)
+            {
+                var status = await client.AgentStatusAsync();
+                if (status.TunnelState == "failed" &&
+                    status.TunnelDetail.Contains("SHA-256 mismatch", StringComparison.OrdinalIgnoreCase))
+                {
+                    result.P6CloudflaredTamperRefused = true;
+                    result.P6TunnelTamperDetail = status.TunnelDetail;
+                }
+                else await Task.Delay(500);
+            }
+            if (!result.P6CloudflaredTamperRefused)
+            {
+                var status = await client.AgentStatusAsync();
+                result.P6TunnelTamperDetail = status.TunnelState + " :: " + status.TunnelDetail;
+            }
+        }
+        finally
+        {
+            // Restore EVERYTHING, whatever happened above: tunnel +
+            // access off, genuine bytes back (hash re-verified against
+            // the manifest), fixture config + credentials removed.
+            try
+            {
+                if (settingsTouched)
+                    await client.SetSettingsAsync(b => b
+                        .Set("agentTunnelEnabled", false)
+                        .Set("agentAccessEnabled", false));
+            }
+            catch (Exception) { /* restore continues regardless */ }
+            try
+            {
+                File.WriteAllBytes(exePath, genuineBytes);
+                string restored = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(exePath))).ToLowerInvariant();
+                if (restored != expected)
+                    result.Errors.Add("phase6: WARNING — cloudflared restore hash mismatch (" + restored + ")");
+            }
+            catch (Exception ex) { result.Errors.Add("phase6: cloudflared restore failed: " + ex.Message); }
+            try { File.Delete(configPath); } catch (Exception) { }
+            try { File.Delete(credsPath); } catch (Exception) { }
         }
     }
 
