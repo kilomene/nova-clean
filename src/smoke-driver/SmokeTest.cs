@@ -183,6 +183,25 @@ public static class SmokeTest
         /// <summary>Tunnel state vocabulary: "disabled" with the tunnel off; "not-configured" with it on and no owner tunnel config present.</summary>
         public bool P7TunnelVocabularyOk { get; set; }
         public string? P7TunnelStates { get; set; }
+        // ---- Phase 8: release-qualification security proofs ----
+        public bool Phase8Performed { get; set; }
+        /// <summary>An unknown command sent over the real IPC pipe was refused with errorCode unknown_command (dispatch fails closed).</summary>
+        public bool P8IpcUnknownCommandRefused { get; set; }
+        /// <summary>The install (pairing) token presented directly as an Agent API session bearer was refused 401 — it authenticates pairing only.</summary>
+        public bool P8PairingTokenNotSession { get; set; }
+        /// <summary>A garbage bearer token was refused 401, and a genuinely paired session answered 200 (theft tests are meaningful only if the real session works).</summary>
+        public bool P8SessionSanityOk { get; set; }
+        /// <summary>Token theft scenario: after the owner rotated the install token over IPC, the previously paired ("stolen") session was refused 401 and the old pairing token could no longer pair.</summary>
+        public bool P8StolenSessionRevoked { get; set; }
+        /// <summary>Consent replay over the wire: a consented plan executed once (200); executing the SAME plan again was refused, as was executing a fabricated plan id.</summary>
+        public bool P8ConsentReplayRefused { get; set; }
+        /// <summary>Quarantine tampering on the installed product: one flipped byte in a stored quarantine object made IPC restore refuse with an integrity error; nothing was restored and the item was kept.</summary>
+        public bool P8QuarantineTamperRefused { get; set; }
+        /// <summary>Service crash recovery: the service process was killed ungracefully (taskkill /F equivalent); the SCM failure actions restarted it and it answered IPC health again with the monitor running.</summary>
+        public bool P8CrashRecovered { get; set; }
+        /// <summary>An EICAR file planted in the watched folder while the service was dead was quarantined by the post-crash reconciliation sweep, and the reconciled counter moved.</summary>
+        public bool P8CrashReconciled { get; set; }
+        public string? P8Detail { get; set; }
         public List<ShotResult> Screenshots { get; } = new List<ShotResult>();
         public bool CrashLogPresent { get; set; }
         public double WindowWidth { get; set; }
@@ -682,6 +701,28 @@ public static class SmokeTest
                 " serverDown=" + result.P7UpdateServerDownOk +
                 " tunnelVocab=" + result.P7TunnelVocabularyOk);
 
+            // ---- Phase 8. Release-qualification security proofs against
+            // the real installed product: IPC dispatch fails closed, token
+            // theft + revocation, consent replay, quarantine tampering,
+            // and ungraceful service-crash recovery with reconciliation.
+            // Runs last of all phase sections; it kills the service on
+            // purpose and only returns once the service has recovered.
+            try
+            {
+                await RunPhase8(result, client, result.WatchedFolder, scanDir);
+            }
+            catch (Exception ex)
+            {
+                result.Errors.Add("phase8 section failed: " + ex.GetType().Name + ": " + ex.Message);
+            }
+            Progress("phase8: ipcUnknown=" + result.P8IpcUnknownCommandRefused +
+                " pairingNotSession=" + result.P8PairingTokenNotSession +
+                " stolenRevoked=" + result.P8StolenSessionRevoked +
+                " replayRefused=" + result.P8ConsentReplayRefused +
+                " tamperRefused=" + result.P8QuarantineTamperRefused +
+                " crashRecovered=" + result.P8CrashRecovered +
+                " crashReconciled=" + result.P8CrashReconciled);
+
             // ---- 3b. Sidebar alignment invariants ----
             CheckSidebar(result, window);
 
@@ -709,6 +750,9 @@ public static class SmokeTest
             (!result.Phase7Performed || (result.P7AgentSessionOk && result.P7UnapprovedRefused &&
                 result.P7OutOfSetRefused && result.P7AuditComplete && result.P7UpdateTamperedRejected &&
                 result.P7UpdateDowngradeRejected && result.P7UpdateServerDownOk && result.P7TunnelVocabularyOk)) &&
+            (!result.Phase8Performed || (result.P8IpcUnknownCommandRefused && result.P8PairingTokenNotSession &&
+                result.P8SessionSanityOk && result.P8StolenSessionRevoked && result.P8ConsentReplayRefused &&
+                result.P8QuarantineTamperRefused && result.P8CrashRecovered && result.P8CrashReconciled)) &&
             (!result.QuarantineSeeded || result.QuarantineItemPresent) &&
             (shotsDir == null || (result.Screenshots.Count == 9 && result.Screenshots.All(s => s.Ok))) &&
             !result.CrashLogPresent;
@@ -1031,6 +1075,238 @@ public static class SmokeTest
             }
             catch (Exception) { }
             http.Dispose();
+        }
+    }
+
+    // ---------------- Phase 8 helpers ----------------
+
+    /// <summary>
+    /// The Phase 8 release-qualification security proofs, all against the
+    /// REAL installed service (nothing mocked, no test-only back door):
+    ///   A. IPC dispatch fails closed: an unknown command over the real
+    ///      pipe is refused with errorCode unknown_command.
+    ///   B. Token theft: a genuinely paired session works (200); the
+    ///      install (pairing) token presented directly as a session
+    ///      bearer is refused 401 — it authenticates pairing only; a
+    ///      garbage bearer is refused 401. The owner then rotates the
+    ///      install token over IPC: the previously paired ("stolen")
+    ///      session is refused 401 and the old pairing token can no
+    ///      longer pair.
+    ///   C. Consent replay: a custom scan of the fixture folder produces
+    ///      a detection; the agent proposes a quarantine plan; executing
+    ///      a fabricated plan id is refused (403); the owner consents
+    ///      over IPC; the real execution succeeds (200) exactly once —
+    ///      replaying the same plan id is refused (403): consent is
+    ///      single-use.
+    ///   D. Quarantine tampering: bytes of the stored object created by
+    ///      step C are flipped on disk; IPC restore must refuse with an
+    ///      integrity error, restore nothing, and keep the item.
+    ///   E. Service crash: the service process is killed ungracefully
+    ///      (taskkill /F); the SCM failure actions configured by the
+    ///      installer (restart after 5s/15s/60s) must bring it back; it
+    ///      must answer IPC health with the monitor running, and an
+    ///      EICAR file planted in the watched folder during the downtime
+    ///      must be quarantined by the post-crash reconciliation sweep.
+    ///   Agent Access is disabled again before returning, whatever
+    ///   happens. Runs after every other phase section; the service is
+    ///   healthy again before this method returns (step E asserts it).
+    /// </summary>
+    private static async Task RunPhase8(SmokeResult result, NovaCleanIpcClient client,
+        string? watchedFolder, string? scanDir)
+    {
+        result.Phase8Performed = true;
+        string dataDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NovaClean");
+        var detail = new List<string>();
+        var http = new HttpClient { Timeout = TimeSpan.FromSeconds(35) };
+        try
+        {
+            // ---------- A. IPC unknown command fails closed ----------
+            var bogus = await client.SendAsync("phase8.bogus-command", null);
+            result.P8IpcUnknownCommandRefused = !bogus.Ok && bogus.ErrorCode == "unknown_command";
+            detail.Add("ipcUnknown ok=" + bogus.Ok + " code=" + bogus.ErrorCode);
+
+            // ---------- B (setup). Pair a genuine session ----------
+            await client.SetSettingsAsync(b => b.Set("agentAccessEnabled", true));
+            bool listenerUp = false;
+            var listenerDeadline = DateTime.UtcNow.AddSeconds(30);
+            while (DateTime.UtcNow < listenerDeadline && !listenerUp)
+            {
+                var st = await client.AgentStatusAsync();
+                listenerUp = st.ListenerRunning;
+                if (!listenerUp) await Task.Delay(500);
+            }
+            string? pairingToken = TryReadPairingToken(dataDir);
+            if (!listenerUp || pairingToken == null)
+            {
+                result.Errors.Add("phase8: agent listener/token unavailable (listenerUp=" + listenerUp + ")");
+                return;
+            }
+            var pair = await AgentCallAsync(http, "POST", "/agent/pair", null,
+                "{\"pairingToken\":\"" + pairingToken + "\"}", "p8-pair-001");
+            string? session = JsonStringField(pair.Body, "sessionToken");
+            if (pair.Status != 200 || session == null)
+            {
+                result.Errors.Add("phase8: pairing failed (status=" + pair.Status + ")");
+                return;
+            }
+            var sane = await AgentCallAsync(http, "GET", "/agent/scan/status", session, null, "p8-status-001");
+            var asBearer = await AgentCallAsync(http, "GET", "/agent/scan/status", pairingToken, null, "p8-pairing-as-bearer-001");
+            var garbage = await AgentCallAsync(http, "GET", "/agent/scan/status",
+                "0000000000000000000000000000000000000000000000000000000000000000", null, "p8-garbage-001");
+            result.P8SessionSanityOk = sane.Status == 200;
+            result.P8PairingTokenNotSession = asBearer.Status == 401 && garbage.Status == 401;
+            detail.Add("session=" + sane.Status + " pairingAsBearer=" + asBearer.Status + " garbage=" + garbage.Status);
+
+            // ---------- C. Consent replay ----------
+            string? executedItemId = null;
+            string? executedOriginalPath = null;
+            if (scanDir != null)
+            {
+                string scanBody = JsonSerializer.Serialize(new { mode = "custom", paths = new[] { scanDir } });
+                var scan = await AgentCallAsync(http, "POST", "/agent/scan", session, scanBody, "p8-scan-001");
+                if (scan.Status == 409)
+                {
+                    await Task.Delay(10000);
+                    scan = await AgentCallAsync(http, "POST", "/agent/scan", session, scanBody, "p8-scan-001");
+                }
+                string state = "";
+                var scanDeadline = DateTime.UtcNow.AddSeconds(240);
+                while (DateTime.UtcNow < scanDeadline)
+                {
+                    var s = await AgentCallAsync(http, "GET", "/agent/scan/status", session, null, "p8-scanstatus-001");
+                    state = JsonStringField(s.Body, "state") ?? "";
+                    if (state != "" && state != "running") break;
+                    await Task.Delay(1000);
+                }
+                var propose = await AgentCallAsync(http, "POST", "/agent/remediation/propose", session, "{}", "p8-propose-001");
+                string? planId = JsonStringField(propose.Body, "planId");
+                if (planId != null)
+                {
+                    var fabricated = await AgentCallAsync(http, "POST", "/agent/remediation/execute", session,
+                        "{\"planId\":\"00000000000000000000000000000000\"}", "p8-execute-fake-001");
+                    await client.AgentConsentAsync(true, planId);
+                    var exec1 = await AgentCallAsync(http, "POST", "/agent/remediation/execute", session,
+                        "{\"planId\":\"" + planId + "\"}", "p8-execute-001");
+                    var exec2 = await AgentCallAsync(http, "POST", "/agent/remediation/execute", session,
+                        "{\"planId\":\"" + planId + "\"}", "p8-execute-replay-001");
+                    result.P8ConsentReplayRefused = fabricated.Status == 403 && exec1.Status == 200 && exec2.Status == 403;
+                    detail.Add("replay fabricated=" + fabricated.Status + " exec=" + exec1.Status +
+                        " replay=" + exec2.Status + " scanState=" + state);
+                    var list = await client.QuarantineListAsync();
+                    var item = list.Items.FirstOrDefault(i =>
+                        i.OriginalPath.IndexOf("eicar-scan-test", StringComparison.OrdinalIgnoreCase) >= 0);
+                    if (item != null) { executedItemId = item.Id; executedOriginalPath = item.OriginalPath; }
+                }
+                else
+                {
+                    detail.Add("replay: propose returned no planId (status=" + propose.Status + ", scanState=" + state + ")");
+                }
+            }
+
+            // ---------- B (theft). Rotation revokes the stolen session ----------
+            await client.AgentRotateTokenAsync();
+            var stolen = await AgentCallAsync(http, "GET", "/agent/scan/status", session, null, "p8-stolen-001");
+            var repair = await AgentCallAsync(http, "POST", "/agent/pair", null,
+                "{\"pairingToken\":\"" + pairingToken + "\"}", "p8-repair-old-token-001");
+            result.P8StolenSessionRevoked = stolen.Status == 401 && repair.Status == 401;
+            detail.Add("stolen session=" + stolen.Status + " repairWithOldToken=" + repair.Status);
+
+            // ---------- D. Quarantine tampering ----------
+            if (executedItemId != null && executedOriginalPath != null)
+            {
+                string stored = Path.Combine(dataDir, "quarantine", executedItemId + ".quarantined");
+                byte[] bytes = File.ReadAllBytes(stored);
+                int mid = bytes.Length / 2;
+                for (int i = 0; i < 8 && mid + i < bytes.Length; i++) bytes[mid + i] ^= 0xFF;
+                File.WriteAllBytes(stored, bytes);
+                string? restoreError = null;
+                try { await client.QuarantineRestoreAsync(executedItemId); }
+                catch (Exception ex) { restoreError = ex.Message; }
+                bool kept = false;
+                try
+                {
+                    var list2 = await client.QuarantineListAsync();
+                    kept = list2.Items.Any(i => i.Id == executedItemId);
+                }
+                catch (Exception) { }
+                result.P8QuarantineTamperRefused = restoreError != null &&
+                    (restoreError.Contains("integrity", StringComparison.OrdinalIgnoreCase) ||
+                     restoreError.Contains("hash", StringComparison.OrdinalIgnoreCase)) &&
+                    !File.Exists(executedOriginalPath) && kept;
+                detail.Add("tamper restoreError=" + (restoreError ?? "(none)") + " kept=" + kept);
+            }
+            else
+            {
+                detail.Add("tamper: skipped - step C produced no quarantined item");
+            }
+
+            // ---------- E. Ungraceful service crash + SCM recovery ----------
+            if (watchedFolder != null)
+            {
+                var before = await client.HealthAsync();
+                long reconciledBefore = before.Monitor.ReconciledEventCount;
+                var svc = Process.GetProcessesByName("NovaCleanService");
+                if (svc.Length == 0)
+                {
+                    detail.Add("crash: NovaCleanService process not found");
+                }
+                else
+                {
+                    int pid = svc[0].Id;
+                    using (var tk = Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "taskkill.exe",
+                        Arguments = "/F /PID " + pid,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true
+                    }))
+                    {
+                        tk?.WaitForExit(30000);
+                    }
+                    string planted = Path.Combine(watchedFolder, "eicar-crash-p8.com");
+                    File.WriteAllText(planted, Eicar);
+                    HealthResult? health = null;
+                    var deadline = DateTime.UtcNow.AddSeconds(240);
+                    while (DateTime.UtcNow < deadline)
+                    {
+                        try { health = await client.HealthAsync(); break; }
+                        catch (Exception) { await Task.Delay(2000); }
+                    }
+                    result.P8CrashRecovered = health != null && health.Monitor.Running;
+                    detail.Add("crash pid=" + pid + " recovered=" + result.P8CrashRecovered);
+                    if (health != null)
+                    {
+                        var qDeadline = DateTime.UtcNow.AddSeconds(180);
+                        bool quarantined = false;
+                        while (DateTime.UtcNow < qDeadline)
+                        {
+                            try
+                            {
+                                var list = await client.QuarantineListAsync();
+                                quarantined = list.Items.Any(i =>
+                                    i.OriginalPath.IndexOf("eicar-crash-p8", StringComparison.OrdinalIgnoreCase) >= 0);
+                            }
+                            catch (Exception) { }
+                            if (quarantined) break;
+                            await Task.Delay(2000);
+                        }
+                        var after = await client.HealthAsync();
+                        result.P8CrashReconciled = quarantined && after.Monitor.ReconciledEventCount > reconciledBefore;
+                        detail.Add("crash reconciledBefore=" + reconciledBefore +
+                            " after=" + after.Monitor.ReconciledEventCount + " quarantined=" + quarantined);
+                    }
+                }
+            }
+        }
+        finally
+        {
+            try { await client.SetSettingsAsync(b => b.Set("agentAccessEnabled", false)); }
+            catch (Exception) { }
+            http.Dispose();
+            result.P8Detail = string.Join(" || ", detail);
         }
     }
 
