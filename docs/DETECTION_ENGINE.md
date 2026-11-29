@@ -101,14 +101,19 @@ not full).
 
 ## Remediation
 
-The crate's Total-Clean remediation engine (`remediation.rs`: trace maps,
-ordered reversible plans, "traces remaining" verification rescan) and the
-disinfect-or-delete engine (`disinfect.rs`) are engine-library
-capabilities exercised by the operator CLI and crate tests; they are not
-wired into the shipped service. The shipped product's remediation is
-quarantine through the service's own journaled store, plus the
-consent-gated Agent Access plan flow. See `docs/ARCHITECTURE.md` for the
-per-module decisions.
+The crate's Total-Clean remediation model (`remediation.rs`: trace
+maps, ordered reversible plans, "traces remaining" verification) IS
+wired into the shipped service since Phase 5: the engine binary's
+`remediation-trace` / `remediation-verify` serve commands compute plans
+and verification verdicts over `snapshot.rs`, and the service's C#
+`RemediationService` executes approved plans (journaled,
+consent-gated, identity-re-verified). The disinfect-or-delete engine
+(`disinfect.rs`) is a different case: it remains an engine-library
+capability exercised by the operator CLI and crate tests and is NOT
+part of the shipped product (Phase 8 qualification confirmed) — the
+product quarantines confirmed infections and remediates them through
+the consent-gated chain; it never disinfects-or-deletes automatically.
+See `docs/ARCHITECTURE.md` for the per-module decisions.
 
 ## ML readiness
 A feature-extraction interface may feed a future model, but no fake "AI
