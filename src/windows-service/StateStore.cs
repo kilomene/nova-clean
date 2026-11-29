@@ -161,7 +161,8 @@ public sealed class StateStore
         ScanLowPriority = s.ScanLowPriority,
         UsbScanOnConnect = s.UsbScanOnConnect,
         RansomwareGuardEnabled = s.RansomwareGuardEnabled,
-        ProcessWatchEnabled = s.ProcessWatchEnabled
+        ProcessWatchEnabled = s.ProcessWatchEnabled,
+        DefinitionsUpdateUrl = s.DefinitionsUpdateUrl ?? ""
     };
 }
 
