@@ -28,6 +28,20 @@ public sealed class AgentAccessViewModel : ViewModelBase
     private string _tunnelState = "Tunnel: unknown";
     public string TunnelState { get => _tunnelState; private set => Set(ref _tunnelState, value); }
 
+    private string _tunnelFilesMessage = "";
+
+    /// <summary>
+    /// v0.9.1: when the tunnel cannot start because its files are
+    /// missing, the screen says so PLAINLY — what is missing, what it
+    /// means (remote access off, local Agent Access unaffected), and
+    /// who provides the files — instead of leaving a dead toggle state
+    /// for the owner to puzzle over. Empty in every other tunnel state.
+    /// </summary>
+    public string TunnelFilesMessage { get => _tunnelFilesMessage; private set => Set(ref _tunnelFilesMessage, value); }
+
+    /// <summary>True while TunnelFilesMessage is non-empty (drives the message's visibility).</summary>
+    public bool TunnelFilesMissing => _tunnelFilesMessage.Length > 0;
+
     private bool _tunnelEnabled;
     public bool TunnelEnabled
     {
@@ -156,6 +170,13 @@ public sealed class AgentAccessViewModel : ViewModelBase
         TunnelState = "Tunnel [" + status.TunnelState + "] " + status.TunnelHostname +
             (status.PairedSessions > 0 ? " · paired agent sessions: " + status.PairedSessions : "") +
             (string.IsNullOrWhiteSpace(status.TunnelDetail) ? "" : " — " + status.TunnelDetail);
+        TunnelFilesMessage = status.TunnelState == "not-configured"
+            ? "TUNNEL FILES ARE MISSING, so the public tunnel cannot start. What that means: remote access through " +
+              status.TunnelHostname + " is off, while Agent Access on this PC keeps working locally (the listener above). " +
+              "The tunnel needs its files in the service data folder's tunnel subfolder — config.yml and the credentials file it names. " +
+              "You place them there; NOVA Clean never creates Cloudflare resources and never downloads them."
+            : "";
+        Raise(nameof(TunnelFilesMissing));
         _loading = true;
         TunnelEnabled = _tunnelEnabledSetting;
         _loading = false;
@@ -180,7 +201,7 @@ public sealed class AgentAccessViewModel : ViewModelBase
         _tunnelEnabledSetting = value;
         await TryServiceAsync(async delegate
         {
-            await Client.SetSettingsAsync(b => b.Set("agentTunnelEnabled", value));
+            await SaveSettingsConfirmedAsync(b => b.Set("agentTunnelEnabled", value));
             StatusMessage = value
                 ? "Tunnel enabled — the service supervises cloudflared for win-agt.novamail.store (state shown above; missing cloudflared/config is reported honestly)."
                 : "Tunnel disabled — cloudflared is stopped; the API is reachable from this machine only.";
@@ -192,7 +213,7 @@ public sealed class AgentAccessViewModel : ViewModelBase
     {
         await TryServiceAsync(async delegate
         {
-            await Client.SetSettingsAsync(b => b.Set("agentAccessEnabled", value));
+            await SaveSettingsConfirmedAsync(b => b.Set("agentAccessEnabled", value));
             StatusMessage = value
                 ? "Agent Access enabled — the localhost API listener state is shown above."
                 : "Agent Access disabled — the API listener is stopped.";
@@ -203,7 +224,7 @@ public sealed class AgentAccessViewModel : ViewModelBase
     protected override void ApplyPreviewData()
     {
         _loading = true;
-        Enabled = false;
+        Enabled = true; // sample data mirrors the v0.9.1 default-on shape
         _loading = false;
         ListenerState = "Not running (SAMPLE).";
         GateState = "Gate CLOSED — no plan proposed. (SAMPLE)";
