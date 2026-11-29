@@ -314,6 +314,70 @@ public class EngineBridge : IDisposable
     }
 
     /// <summary>
+    /// Phase 5: asks the engine's remediation brain (remediation.rs, over
+    /// the persistent serve session) to build a TRACE MAP + ordered PLAN
+    /// from a platform snapshot the service collected from Windows. The
+    /// engine does attribution, plan ordering and the confirmed-only
+    /// policy refusal; the service only supplies facts and later executes.
+    /// <paramref name="requestJson"/> is the {"threat":…,"snapshot":…}
+    /// envelope; the return value is the engine's one-line JSON response.
+    /// Throws InvalidOperationException with an honest message when the
+    /// engine is unavailable or the call fails — never fabricates a plan.
+    /// </summary>
+    public virtual string RemediationTrace(string requestJson) => ServeRemediation("remediation-trace ", requestJson);
+
+    /// <summary>Phase 5: post-remediation verification — the engine rebuilds
+    /// the trace map over a FRESH snapshot and counts traces remaining.</summary>
+    public virtual string RemediationVerify(string requestJson) => ServeRemediation("remediation-verify ", requestJson);
+
+    private string ServeRemediation(string prefix, string requestJson)
+    {
+        if (!Available)
+            throw new InvalidOperationException("Engine binary not installed; remediation planning is unavailable.");
+        try
+        {
+            return ServeRequestAsync(prefix + requestJson, 60000, CancellationToken.None).GetAwaiter().GetResult();
+        }
+        catch (EngineTimeoutException ex)
+        {
+            throw new InvalidOperationException(ex.Message);
+        }
+        catch (Exception ex)
+        {
+            // The serve session may have died (engine crash, earlier
+            // one-shot fallback). Break it so the next scan restarts it,
+            // and report THIS call as failed — never invent a result.
+            BreakServeSession(keepBrokenFlag: false);
+            throw new InvalidOperationException("Engine remediation call failed: " + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Phase 5: verifies an Ed25519-signed document (the defdb signing
+    /// scheme) via the engine binary (`verify-signed-doc <file>`), against
+    /// the compiled-in release public key. Returns (true, "valid") or
+    /// (false, engine error detail). Never throws for an invalid document.
+    /// </summary>
+    public (bool Valid, string Detail) VerifySignedDocument(string documentPath)
+    {
+        if (!Available) return (false, "Engine binary not installed.");
+        try
+        {
+            var (exitCode, stdout) = RunCapturingAsync("verify-signed-doc", documentPath, null, null, 30000, CancellationToken.None)
+                .GetAwaiter().GetResult();
+            string line = (stdout ?? "").Trim();
+            if (exitCode == 0 && line == "signed_doc=valid") return (true, "valid");
+            const string prefix = "signed_doc=invalid error=";
+            if (line.StartsWith(prefix, StringComparison.Ordinal)) return (false, line.Substring(prefix.Length));
+            return (false, "Unexpected engine output (exit " + exitCode + "): " + line);
+        }
+        catch (EngineTimeoutException ex)
+        {
+            return (false, ex.Message);
+        }
+    }
+
+    /// <summary>
     /// Verifies a signed update manifest via the engine binary
     /// (`verify-update <manifest> <key-file>` -> HMAC verification in Rust).
     /// Returns (true, "valid") or (false, engine error detail). Never throws
