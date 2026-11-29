@@ -182,6 +182,33 @@ public class Phase5RemediationTests
         Assert.False(File.Exists(OfflineRemediation.PendingBootPath(targetRoot)));
     }
 
+    // ---------------- live task decoding (gate regression) ----------------
+
+    [Fact]
+    public void Utf16TaskXml_DecodesAndExtracts_ItsExecCommand()
+    {
+        // Real Windows task files are UTF-16LE with a BOM. The Phase 5
+        // gate planted a task with schtasks and the live plan came back
+        // without a task action: the bounded reader decoded the file as
+        // UTF-8, the XML parse failed silently, and the task was
+        // skipped. This test pins the BOM-aware decode + extraction.
+        string xml = "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n" +
+            "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">" +
+            "<Actions Context=\"Author\"><Exec><Command>\"C:\\evil\\payload.exe\"</Command></Exec></Actions></Task>";
+        byte[] bytes = System.Text.Encoding.Unicode.GetPreamble()
+            .Concat(System.Text.Encoding.Unicode.GetBytes(xml)).ToArray();
+        string decoded = LivePersistence.DecodeText(bytes, bytes.Length);
+        var (command, _) = LivePersistence.ExtractTaskExec(decoded);
+        Assert.Equal("\"C:\\evil\\payload.exe\"", command);
+    }
+
+    [Fact]
+    public void Utf8Text_StillDecodes_AsBefore()
+    {
+        byte[] bytes = System.Text.Encoding.UTF8.GetBytes("plain hosts line 1.2.3.4 example");
+        Assert.Equal("plain hosts line 1.2.3.4 example", LivePersistence.DecodeText(bytes, bytes.Length));
+    }
+
     // ---------------- identity hash agreement ----------------
 
     [Fact]
