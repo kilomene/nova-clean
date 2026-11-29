@@ -128,6 +128,14 @@ public static class SmokeTest
         public bool P5RecoveryVerifyOk { get; set; }
         public bool P5TamperRefused { get; set; }
         public int P5LivePlanActions { get; set; }
+        public string? P5LivePlanActionTypes { get; set; }
+        public bool P5LiveDetected { get; set; }
+        public bool P5LiveRunAttributed { get; set; }
+        public bool P5LiveFileGone { get; set; }
+        public bool P5LiveRunGone { get; set; }
+        public bool P5LiveTaskGone { get; set; }
+        public string? P5OfflinePendingPlanActionTypes { get; set; }
+        public int P5OfflinePendingBootActions { get; set; }
         public string? P5LiveVerification { get; set; }
         public int P5LiveTraces { get; set; }
         public bool P5LiveOk { get; set; }
@@ -722,15 +730,21 @@ public static class SmokeTest
             e.Classification == "attributed-to-detection");
         var planStatus = await client.RecoveryPlanAsync(liveFile);
         result.P5LivePlanActions = planStatus.PendingPlanActions.Length;
+        result.P5LivePlanActionTypes = string.Join(",", planStatus.PendingPlanActions.Select(a => a.Type));
         await client.AgentConsentAsync(true, planStatus.PendingPlanId);
         var exec = await client.RecoveryExecuteAsync(planStatus.PendingPlanId);
         result.P5LiveVerification = exec.VerificationState;
         result.P5LiveTraces = exec.TracesRemaining;
         string taskFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
             "System32", "Tasks", "NcP5EvilTask");
+        result.P5LiveDetected = liveDetected;
+        result.P5LiveRunAttributed = runAttributed;
+        result.P5LiveFileGone = !File.Exists(liveFile);
+        result.P5LiveRunGone = !RunValuePresent("NcP5Evil");
+        result.P5LiveTaskGone = !File.Exists(taskFile);
         result.P5LiveOk = liveDetected && runAttributed &&
             exec.VerificationState == "remediated-verified" && exec.TracesRemaining == 0 &&
-            !File.Exists(liveFile) && !RunValuePresent("NcP5Evil") && !File.Exists(taskFile);
+            result.P5LiveFileGone && result.P5LiveRunGone && result.P5LiveTaskGone;
 
         // -- Rollback: persistence returns from the journal; the detected
         // file itself stays quarantined (restoring it is a separate,
@@ -760,8 +774,10 @@ public static class SmokeTest
         await StartScanAndWaitAsync(client, offB);
         var planB = await client.RecoveryOfflinePlanAsync(offB, "C:\\Users\\Victim\\Downloads\\payload.exe");
         bool planHasPending = planB.PendingPlanActions.Any(a => a.Type == "boot-pending");
+        result.P5OfflinePendingPlanActionTypes = string.Join(",", planB.PendingPlanActions.Select(a => a.Type));
         await client.AgentConsentAsync(true, planB.PendingPlanId);
         var execB = await client.RecoveryExecuteAsync(planB.PendingPlanId);
+        result.P5OfflinePendingBootActions = execB.PendingBootActions;
         result.P5OfflinePendingVerification = execB.VerificationState;
         result.P5OfflinePendingOk = planHasPending && execB.PendingBootActions > 0 &&
             File.Exists(Path.Combine(offB, "NovaCleanRecovery", "pending-boot-remediation.json")) &&
