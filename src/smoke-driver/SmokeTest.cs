@@ -90,6 +90,24 @@ public static class SmokeTest
         public bool ScanRunningCapturedMidScan { get; set; }
         public bool QuarantineSeeded { get; set; }
         public bool QuarantineItemPresent { get; set; }
+        // ---- Phase 3: full-system scanner proofs ----
+        public bool Phase3Performed { get; set; }
+        public string? P3ScanState { get; set; }
+        public string? P3FinalStatus { get; set; }
+        public long P3FilesDiscovered { get; set; }
+        public long P3DirectoriesSkippedReparse { get; set; }
+        public long P3StreamsDiscovered { get; set; }
+        public long P3FilesInaccessible { get; set; }
+        public bool P3EicarDetected { get; set; }
+        public bool P3StreamDetection { get; set; }
+        public bool P3FixtureOk { get; set; }
+        public int P3ProcessCount { get; set; }
+        public bool P3ProcessLabelOk { get; set; }
+        public bool P3ProcessOk { get; set; }
+        public int P3FullScanVolumesDiscovered { get; set; }
+        public long P3FullScanFilesTotal { get; set; }
+        public string? P3FullScanCancelState { get; set; }
+        public bool P3FullScanCancelOk { get; set; }
         public List<ShotResult> Screenshots { get; } = new List<ShotResult>();
         public bool CrashLogPresent { get; set; }
         public double WindowWidth { get; set; }
@@ -130,6 +148,7 @@ public static class SmokeTest
         try { if (_progressPath.Length > 0) File.WriteAllText(_progressPath, ""); } catch (Exception) { }
         Progress("run started");
         string? scanDir = ArgValue(args, "--smoke-scan-dir");
+        string? phase3Dir = ArgValue(args, "--smoke-phase3-dir");
         string? shotsDir = ArgValue(args, "--smoke-screenshots");
         var client = AppServices.Client;
 
@@ -195,6 +214,98 @@ public static class SmokeTest
             else if (health != null)
             {
                 result.Errors.Add("service monitor reports no watched folders; quarantine cannot be exercised.");
+            }
+
+            // ---- Phase 3a. Fixture scan: the workflow planted a tree with
+            // hidden/system files, a Unicode name, a junction loop, an
+            // ADS-carrying file and a nested EICAR. The driver adds a file
+            // it holds locked for the whole scan. The service's Full Scan
+            // machinery (walker + coverage) must discover everything,
+            // refuse the loop, report the locked file inaccessible, scan
+            // the stream, and end with an honest non-"completed" status.
+            // Runs BEFORE the Scan Center capture so the screenshot shows
+            // this scan's real coverage report.
+            if (phase3Dir != null)
+            {
+                result.Phase3Performed = true;
+                try
+                {
+                    int expectedFiles = CountFixtureFiles(phase3Dir);
+                    string lockedPath = Path.Combine(phase3Dir, "locked.bin");
+                    File.WriteAllText(lockedPath, "held open by the smoke driver during the scan");
+                    expectedFiles += 1;
+                    using var hold = new FileStream(lockedPath, FileMode.Open, FileAccess.Read, FileShare.None);
+                    await client.StartScanAsync("custom", new[] { phase3Dir });
+                    Progress("phase3 fixture scan started; expected files=" + expectedFiles);
+                    var p3Deadline = DateTime.UtcNow.AddSeconds(180);
+                    ScanStatusResult? p3Final = null;
+                    while (DateTime.UtcNow < p3Deadline)
+                    {
+                        p3Final = await client.ScanStatusAsync();
+                        if (p3Final.State != "running") break;
+                        await Task.Delay(500);
+                    }
+                    Progress("phase3 fixture scan done: state=" + (p3Final?.State ?? "null"));
+                    if (p3Final != null)
+                    {
+                        result.P3ScanState = p3Final.State;
+                        result.P3EicarDetected = p3Final.Detections.Any(d =>
+                            d.Path.IndexOf("eicar", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            d.Name.IndexOf("EICAR", StringComparison.OrdinalIgnoreCase) >= 0);
+                        result.P3StreamDetection = p3Final.Detections.Any(d =>
+                            d.Path.IndexOf(":payload", StringComparison.OrdinalIgnoreCase) >= 0);
+                        var cov = p3Final.Coverage;
+                        if (cov != null)
+                        {
+                            result.P3FinalStatus = cov.FinalStatus;
+                            result.P3FilesDiscovered = cov.FilesDiscovered;
+                            result.P3DirectoriesSkippedReparse = cov.DirectoriesSkippedReparse;
+                            result.P3StreamsDiscovered = cov.StreamsDiscovered;
+                            result.P3FilesInaccessible = cov.FilesInaccessible;
+                            result.P3FixtureOk =
+                                p3Final.State == "completed-with-errors" &&
+                                cov.FilesDiscovered >= expectedFiles &&
+                                cov.DirectoriesSkippedReparse >= 1 &&
+                                cov.StreamsDiscovered >= 1 &&
+                                cov.FilesInaccessible >= 1 &&
+                                cov.ThreatsDetected >= 2 &&
+                                result.P3EicarDetected &&
+                                result.P3StreamDetection &&
+                                cov.FinalStatus == "Threats detected";
+                        }
+                        else
+                        {
+                            result.Errors.Add("phase3: scan status carried no coverage report.");
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    result.Errors.Add("phase3 fixture scan failed: " + ex.GetType().Name + ": " + ex.Message);
+                }
+
+                // ---- Phase 3b. Process inspection: separate + labelled ----
+                try
+                {
+                    var insp = await client.ProcessInspectAsync(start: true);
+                    var inspDeadline = DateTime.UtcNow.AddSeconds(90);
+                    while (insp.State == "running" && DateTime.UtcNow < inspDeadline)
+                    {
+                        await Task.Delay(500);
+                        insp = await client.ProcessInspectAsync(start: false);
+                    }
+                    result.P3ProcessCount = insp.Processes.Length;
+                    result.P3ProcessLabelOk = insp.Label.IndexOf("NOT a memory scan", StringComparison.Ordinal) >= 0;
+                    result.P3ProcessOk = insp.State == "completed" &&
+                        insp.Processes.Length >= 1 &&
+                        insp.Processes.Any(p => p.Sha256 != null && p.Sha256.Length == 64) &&
+                        result.P3ProcessLabelOk;
+                    Progress("phase3 process inspection done: state=" + insp.State + " processes=" + insp.Processes.Length);
+                }
+                catch (Exception ex)
+                {
+                    result.Errors.Add("phase3 process inspection failed: " + ex.GetType().Name + ": " + ex.Message);
+                }
             }
 
             // ---- Screens that need no scan state ----
@@ -290,6 +401,55 @@ public static class SmokeTest
             await CaptureScreen(result, window, mainVm, "AgentAccess", shotsDir, "agent-access.png");
 
             Progress("all screens captured");
+
+            // ---- Phase 3c. Full Scan really starts from the volume roots:
+            // start one, prove it enumerates a real machine (files total
+            // well beyond any fixture), then cancel it and prove the
+            // cancelled terminal state + a checkpoint-backed coverage
+            // report with at least one discovered volume.
+            if (result.Phase3Performed)
+            {
+                try
+                {
+                    await client.StartScanAsync("full", null);
+                    Progress("phase3 full scan started");
+                    var fsDeadline = DateTime.UtcNow.AddSeconds(150);
+                    ScanStatusResult? fsStatus = null;
+                    while (DateTime.UtcNow < fsDeadline)
+                    {
+                        fsStatus = await client.ScanStatusAsync();
+                        if (fsStatus.State != "running") break;
+                        if (fsStatus.FilesTotal > 1000) break;
+                        await Task.Delay(500);
+                    }
+                    result.P3FullScanFilesTotal = fsStatus?.FilesTotal ?? 0;
+                    if (fsStatus != null && fsStatus.State == "running")
+                    {
+                        await client.CancelScanAsync();
+                        var cancelDeadline = DateTime.UtcNow.AddSeconds(90);
+                        while (DateTime.UtcNow < cancelDeadline)
+                        {
+                            fsStatus = await client.ScanStatusAsync();
+                            if (fsStatus.State != "running") break;
+                            await Task.Delay(500);
+                        }
+                    }
+                    result.P3FullScanCancelState = fsStatus?.State;
+                    result.P3FullScanVolumesDiscovered = fsStatus?.Coverage?.VolumesDiscovered ?? 0;
+                    result.P3FullScanCancelOk =
+                        result.P3FullScanFilesTotal > 1000 &&
+                        result.P3FullScanCancelState == "cancelled" &&
+                        result.P3FullScanVolumesDiscovered >= 1 &&
+                        fsStatus?.Coverage?.FinalStatus == "Full scan cancelled";
+                    Progress("phase3 full scan done: total=" + result.P3FullScanFilesTotal +
+                        " state=" + result.P3FullScanCancelState + " volumes=" + result.P3FullScanVolumesDiscovered);
+                }
+                catch (Exception ex)
+                {
+                    result.Errors.Add("phase3 full scan failed: " + ex.GetType().Name + ": " + ex.Message);
+                }
+            }
+
             // ---- 3b. Sidebar alignment invariants ----
             CheckSidebar(result, window);
 
@@ -307,6 +467,7 @@ public static class SmokeTest
             result.Views.Count == 9 && result.Views.All(v => v.Loaded && v.LayoutOk) &&
             result.SidebarOk &&
             (!result.ScanPerformed || (result.ScanState == "completed" && result.ScanFilesScanned >= 2 && result.EicarDetected)) &&
+            (!result.Phase3Performed || (result.P3FixtureOk && result.P3ProcessOk && result.P3FullScanCancelOk)) &&
             (!result.QuarantineSeeded || result.QuarantineItemPresent) &&
             (shotsDir == null || (result.Screenshots.Count == 9 && result.Screenshots.All(s => s.Ok))) &&
             !result.CrashLogPresent;
@@ -332,6 +493,28 @@ public static class SmokeTest
     }
 
     // ---------------- helpers ----------------
+
+    /// <summary>Counts the files the workflow planted in the Phase 3 fixture
+    /// tree, walking WITHOUT descending reparse points (the junction loop
+    /// must not loop the counter either) and including hidden/system files.</summary>
+    private static int CountFixtureFiles(string root)
+    {
+        int count = 0;
+        var stack = new Stack<string>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            string dir = stack.Pop();
+            foreach (string f in Directory.EnumerateFiles(dir)) count++;
+            foreach (string d in Directory.EnumerateDirectories(dir))
+            {
+                FileAttributes attrs;
+                try { attrs = File.GetAttributes(d); } catch (Exception) { continue; }
+                if ((attrs & FileAttributes.ReparsePoint) == 0) stack.Push(d);
+            }
+        }
+        return count;
+    }
 
     private static string? ArgValue(string[] args, string name)
     {
