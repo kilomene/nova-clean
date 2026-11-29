@@ -85,10 +85,16 @@
         <RowDefinition Height="Auto"/>
         <RowDefinition Height="*"/>
       </Grid.RowDefinitions>
-      <Border Grid.Row="0" Background="{StaticResource Nova.Red}" Padding="12,8"
-              Visibility="{Binding PreviewBannerVisible, Converter={StaticResource BoolToVis}}">
-        <TextBlock Text="DESIGN PREVIEW — sample data only, not live protection data." Foreground="White" FontWeight="SemiBold"/>
-      </Border>
+      <StackPanel Grid.Row="0">
+        <Border Background="{StaticResource Nova.Red}" Padding="12,8"
+                Visibility="{Binding PreviewBannerVisible, Converter={StaticResource BoolToVis}}">
+          <TextBlock Text="DESIGN PREVIEW — sample data only, not live protection data." Foreground="White" FontWeight="SemiBold"/>
+        </Border>
+        <Border Background="{StaticResource Nova.Red}" Padding="12,8"
+                Visibility="{Binding ServiceBannerVisible, Converter={StaticResource BoolToVis}}">
+          <TextBlock Text="{Binding ServiceBannerText}" Foreground="White" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        </Border>
+      </StackPanel>
       <ContentControl Grid.Row="1" Content="{Binding CurrentScreen}"/>
     </Grid>
   </Grid>
