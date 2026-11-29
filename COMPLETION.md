@@ -13,6 +13,16 @@ product's quarantine, IPC authorization, monitoring, update handling
 and Agent Access are the C# service implementations described there
 and in `docs/ARCHITECTURE.md` / `docs/SECURITY_DESIGN.md`.
 
+**Phase 2 (v0.3.0) note:** the detection database is now real product
+surface, not engine-crate-only: the service and the engine load the
+same Ed25519-signed definitions package (`docs/DEFINITIONS.md`), the
+installer bundles the signed seed package for offline first start, the
+update check verifies + atomically activates staged definition
+packages with rollback protection, and scans run over a persistent
+engine session. The seed package's scope is stated plainly in
+docs/DEFINITIONS.md: EICAR + synthetic self-authored test families —
+not real-world malware coverage.
+
 ## v0.1.2 correction — v0.1.1 opened but did not work (owner-found, real PC)
 
 The owner installed `NovaClean-Setup-0.1.1.exe` on his own Dell laptop
