@@ -237,7 +237,10 @@ public sealed class ServiceCore
     /// key, content hash, monotonic counter (rollback protection) — and
     /// ACTIVATED atomically, with the previous package kept for one-step
     /// rollback. Activation replaces only the definitions database; no
-    /// program files change and nothing is downloaded by this service.
+    /// program files ever change. Phase 7: when no package is staged and
+    /// the owner configured a definitions source URL, the package is
+    /// downloaded from that source and run through the identical engine
+    /// path; an unreachable or invalid source changes nothing.
     /// The legacy Phase-1 HMAC manifest check still runs when a manifest
     /// (and no definitions package) is staged. States are honest:
     /// applied / rejected / not-configured / engine-unavailable / invalid.
@@ -248,13 +251,79 @@ public sealed class ServiceCore
         string defsPackagePath = Path.Combine(dir, "definitions-package.db");
         string manifestPath = Path.Combine(dir, "manifest.txt");
         string keyPath = Path.Combine(dir, "update-key.bin");
+        var settings = State.GetSettings();
+        bool sourceConfigured = OnlineUpdateSource.Validate(settings.DefinitionsUpdateUrl, out string sourceKind, out _);
         var result = new UpdatesCheckResult
         {
             CurrentDefinitionsVersion = Engine.DefinitionsVersion,
-            CurrentEngineVersion = Engine.Version
+            CurrentEngineVersion = Engine.Version,
+            SourceConfigured = sourceConfigured,
+            SourceKind = sourceConfigured ? sourceKind : "none",
+            LastCheckedUtc = DateTimeOffset.UtcNow
         };
+        // Phase 7 section 1: ONLINE channel. When no package is staged
+        // manually and the owner configured a source, download the signed
+        // definitions package from it and run it through the SAME engine
+        // verification + atomic activation as a staged package. The
+        // download lands in a temp file that is deleted whatever happens;
+        // the active definitions are only ever replaced by the engine's
+        // atomic activation, so an interrupted or failed check leaves the
+        // local scanner exactly as it was. Only definitions are fetched:
+        // no program binary is ever downloaded or applied by a check.
+        if (!File.Exists(defsPackagePath) && sourceConfigured)
+        {
+            result.SourceKind = sourceKind;
+            if (!Engine.Available)
+            {
+                result.State = "engine-unavailable";
+                result.Message = "An online definitions source is configured but the engine binary is not installed, so a downloaded package could not be verified. Nothing was downloaded, trusted or applied.";
+                return result;
+            }
+            string tempPath = Path.Combine(dir, "downloaded-definitions-package.db.tmp");
+            try
+            {
+                Directory.CreateDirectory(dir);
+                var downloader = new DefinitionsPackageDownloader();
+                byte[] packageBytes = downloader.DownloadAsync(new Uri(settings.DefinitionsUpdateUrl.Trim()))
+                    .GetAwaiter().GetResult();
+                File.WriteAllBytes(tempPath, packageBytes);
+                var (applied, detail) = Engine.ApplyDefinitionsPackage(tempPath);
+                if (applied)
+                {
+                    result.State = "applied";
+                    result.CurrentDefinitionsVersion = Engine.DefinitionsVersion;
+                    result.Message = "Online definitions package signature VERIFIED (Ed25519) and activated atomically: " + detail +
+                        ". The previous package is kept for rollback. Source: " + sourceKind + ".";
+                    Log.Append("update", "Online definitions package activated: " + detail + ".");
+                }
+                else
+                {
+                    result.State = "rejected";
+                    result.Message = "Online definitions package FAILED verification and was NOT applied: " + detail +
+                        ". Local definitions are unchanged. Source: " + sourceKind + ".";
+                    Log.Append("update", "Online definitions package rejected: " + detail + ".");
+                }
+            }
+            catch (UpdateDownloadException ex)
+            {
+                result.State = ex.State;
+                result.Message = ex.Message;
+                Log.Append("update", "Online definitions check: " + ex.State + " — " + ex.Message);
+            }
+            catch (Exception ex)
+            {
+                result.State = "check-failed";
+                result.Message = "Online definitions update could not run: " + ex.Message + ". Nothing was trusted or applied; local definitions are unchanged.";
+            }
+            finally
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch (Exception) { }
+            }
+            return result;
+        }
         if (File.Exists(defsPackagePath))
         {
+            result.SourceKind = "manual-stage";
             if (!Engine.Available)
             {
                 result.State = "engine-unavailable";
@@ -298,8 +367,8 @@ public sealed class ServiceCore
         if (!File.Exists(manifestPath) || !File.Exists(keyPath))
         {
             result.State = "not-configured";
-            result.Message = "No definitions package is staged. Place a signed definitions package at " + defsPackagePath +
-                " to update the offline detection database. Nothing was downloaded.";
+            result.Message = "No definitions package is staged and no online definitions source is configured. Place a signed definitions package at " + defsPackagePath +
+                ", or set a definitions update source URL in Settings, to update the detection database. Nothing was downloaded; local definitions are unchanged.";
             return result;
         }
         if (!Engine.Available)
@@ -308,6 +377,7 @@ public sealed class ServiceCore
             result.Message = "An update manifest is present but the engine binary is not installed, so it cannot be verified. It has NOT been trusted or applied.";
             return result;
         }
+        result.SourceKind = "legacy-manifest";
         try
         {
             var (valid, detail) = Engine.VerifyUpdateManifest(manifestPath, keyPath);
@@ -494,6 +564,7 @@ public sealed class ServiceCore
 
     public AgentStatusResult BuildAgentStatus()
     {
+        var settings = State.GetSettings();
         var plan = Gate.CurrentPlan;
         return new AgentStatusResult
         {
@@ -526,7 +597,15 @@ public sealed class ServiceCore
             }).ToArray() ?? Array.Empty<PlanActionDto>(),
             AuditLogHealthy = Gate.AuditLogHealthy,
             AuditLogError = Gate.AuditLogError,
-            TunnelState = Tunnel.State,
+            // Phase 7 section 5 vocabulary: disabled (owner has the
+            // tunnel off) | not-configured | process-running
+            // (disconnected: process up, no registered connection) |
+            // connected (ONLY on a registered tunnel connection) |
+            // failed. A stopped supervisor under an enabled tunnel is
+            // reported disconnected, never connected.
+            TunnelState = !settings.AgentTunnelEnabled ? "disabled"
+                : Tunnel.State == "stopped" ? "disconnected"
+                : Tunnel.State,
             TunnelHostname = State.GetSettings().AgentTunnelHostname,
             TunnelDetail = Tunnel.Detail,
             PairedSessions = Sessions.ActiveCount
