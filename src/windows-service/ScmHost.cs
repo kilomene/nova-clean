@@ -95,9 +95,24 @@ internal static class ScmHost
             dwWin32ExitCode = NO_ERROR
         };
         Report(ServiceState.StartPending, 30000);
+        // v0.9.1: Start() can legitimately take minutes on a real machine
+        // (data-dir ACL repair, self-protection verification, profile
+        // enumeration, monitor reconciliation). 151 seconds was measured
+        // on the owner's PC — long enough that Start-Service reported the
+        // start as failed while the process later came up. A single
+        // START_PENDING report makes the SCM stop waiting after the one
+        // wait hint; heartbeat the pending state (each Report increments
+        // the checkpoint) until Start() returns, so a slow start is
+        // reported as still starting instead of failed.
+        using var startHeartbeat = new Timer(_ =>
+        {
+            if (_status.dwCurrentState == ServiceState.StartPending)
+                Report(ServiceState.StartPending, 30000);
+        }, null, 10000, 10000);
         try
         {
             _core!.Start();
+            startHeartbeat.Dispose();
             _status.dwControlsAccepted = SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN;
             Report(ServiceState.Running, 0);
             _core.WaitForStop();
@@ -132,12 +147,20 @@ internal static class ScmHost
         }
     }
 
+    private static readonly object _reportLock = new object();
+
     private static void Report(ServiceState state, int waitHintMs)
     {
-        _status.dwCurrentState = state;
-        _status.dwWaitHint = waitHintMs;
-        _status.dwCheckPoint = state == ServiceState.Running || state == ServiceState.Stopped ? 0 : _status.dwCheckPoint + 1;
-        if (_statusHandle != IntPtr.Zero)
-            SetServiceStatus(_statusHandle, ref _status);
+        // Locked since v0.9.1: the START_PENDING heartbeat timer reports
+        // from a thread-pool thread while the control handler reports
+        // from the SCM thread; the shared _status struct must not tear.
+        lock (_reportLock)
+        {
+            _status.dwCurrentState = state;
+            _status.dwWaitHint = waitHintMs;
+            _status.dwCheckPoint = state == ServiceState.Running || state == ServiceState.Stopped ? 0 : _status.dwCheckPoint + 1;
+            if (_statusHandle != IntPtr.Zero)
+                SetServiceStatus(_statusHandle, ref _status);
+        }
     }
 }
