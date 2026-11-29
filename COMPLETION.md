@@ -39,6 +39,28 @@ included, and firmware, process memory, encrypted/unmountable volumes
 and unmounted EFI contents remain outside coverage — all stated in
 docs/FULL_SCAN.md rather than implied.
 
+**Phase 5 (v0.6.0) note:** offline recovery and trusted remediation
+are now shipped product surface, specified in `docs/RECOVERY.md`: live
+and offline persistence investigation with classified evidence (a
+read-only registry hive parser serves the offline side); the Rust
+total-clean remediation engine wired into the service (trace map →
+ordered plan → gate-bound execution with per-action identity
+re-verification that fails closed → journaled backups → rollback);
+post-clean verification with the explicit states remediated-verified /
+remediated-unverified / partially-remediated / verification-incomplete
+(never an absolute eradication claim); a target-local offline store
+with the same hash discipline as the live quarantine; offline registry
+persistence handled as pending-boot proposals only (hives are never
+edited; fresh consent on the booted system is required); a severe-
+compromise assessment with plain guidance; and a standalone recovery
+tool that verifies its components against a build-time SHA-256
+manifest before running. **Not built, documented as remaining work in
+docs/RECOVERY.md: bootable WinRE/USB media creation and WinRE
+integration** — the verifiable recovery core is built; the boot-media
+step is described precisely and is gated on the production signing
+pipeline. The recovery trust chain is development-grade (build-time
+hash manifest + the self-protection baseline), not Authenticode.
+
 **Phase 4 (v0.5.0) note:** real-time protection is now layered
 user-mode monitoring as specified in docs/REALTIME_PROTECTION.md:
 extended watched locations (Program Files trees, common Startup),
