@@ -13,6 +13,9 @@ namespace NovaClean.Service;
 public sealed class EventLog
 {
     private const int RetainedEvents = 1000;
+
+    /// <summary>P1-029: rotate the on-disk log when it exceeds 5 MB (keeps .1/.2/.3).</summary>
+    private const long MaxLogFileBytes = 5L * 1024 * 1024;
     private readonly string _filePath;
     private readonly object _lock = new object();
     private readonly List<EventDto> _events = new List<EventDto>();
@@ -65,6 +68,7 @@ public sealed class EventLog
                 _events.RemoveRange(0, _events.Count - RetainedEvents);
             try
             {
+                RotateIfNeededLocked();
                 File.AppendAllText(_filePath, JsonSerializer.Serialize(e, JsonOptions.Default) + "\n");
             }
             catch (Exception)
@@ -73,6 +77,31 @@ public sealed class EventLog
             }
         }
         return e;
+    }
+
+    /// <summary>
+    /// Size-based rotation (P1-029), called under <see cref="_lock"/> before an
+    /// append: when the active file exceeds 5 MB, delete .3, shift .2→.3,
+    /// .1→.2, current→.1, and let the append start a fresh file. Rotation
+    /// failure is non-fatal (the append still proceeds), matching Append's
+    /// existing failure handling.
+    /// </summary>
+    private void RotateIfNeededLocked()
+    {
+        try
+        {
+            var info = new FileInfo(_filePath);
+            if (!info.Exists || info.Length <= MaxLogFileBytes) return;
+            string p1 = _filePath + ".1", p2 = _filePath + ".2", p3 = _filePath + ".3";
+            if (File.Exists(p3)) File.Delete(p3);
+            if (File.Exists(p2)) File.Move(p2, p3);
+            if (File.Exists(p1)) File.Move(p1, p2);
+            File.Move(_filePath, p1);
+        }
+        catch (Exception)
+        {
+            // Rotation must never take logging (or the service) down.
+        }
     }
 
     public EventsListResult List(long sinceSequence, string? type)
