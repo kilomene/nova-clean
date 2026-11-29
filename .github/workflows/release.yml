@@ -9,11 +9,12 @@ jobs:
   build-windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: stable
           components: rustfmt, clippy
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: '8.0.x'
 
@@ -26,6 +27,11 @@ jobs:
           cargo test --manifest-path src/engine/Cargo.toml
           if ($LASTEXITCODE -ne 0) { throw "cargo test gate failed" }
 
+      - name: Service tests (.NET, §10 proofs)
+        run: |
+          dotnet test src/tests/NovaClean.Service.Tests -c Release
+          if ($LASTEXITCODE -ne 0) { throw "service test gate failed" }
+
       - name: Build engine (release)
         run: cargo build --manifest-path src/engine/Cargo.toml --release
 
@@ -35,6 +41,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "desktop publish failed - a multi-command pwsh step must not let a later command mask this" }
           dotnet publish src/windows-service/NovaClean.Service.csproj -c Release -r win-x64 --self-contained true -o build\publish\service
           if ($LASTEXITCODE -ne 0) { throw "service publish failed" }
+          # P1-028: the smoke driver is a SEPARATE test-only executable. It
+          # is published here for the gate and staged next to the installed
+          # app at smoke time — it is NEVER staged into the installer
+          # payload, so the shipped NovaClean.exe carries no smoke mode.
+          dotnet publish src/smoke-driver/NovaClean.SmokeDriver.csproj -c Release -r win-x64 --self-contained true -o build\publish\smoke-driver
+          if ($LASTEXITCODE -ne 0) { throw "smoke-driver publish failed" }
 
       - name: Stage installer payload (build\payload - COMPLETE publish outputs, NEVER merged flat)
         shell: pwsh
@@ -92,13 +104,15 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force build\release | Out-Null
+          # Pre-provisioned Inno Setup 6 ONLY (P1-015): no unpinned
+          # `choco install innosetup` fallback — a missing ISCC.exe is a
+          # runner-provisioning failure and must stop the release loudly,
+          # never silently install whatever version a feed serves today.
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
-            choco install innosetup -y --no-progress
+            throw "Inno Setup 6 (ISCC.exe) not found at $iscc. It must be pre-provisioned on the runner; the unpinned choco install fallback was removed by the Phase 1 audit (P1-015)."
           }
-          if (-not (Test-Path $iscc)) {
-            $iscc = (Get-Command ISCC.exe -ErrorAction Stop).Source
-          }
+          "ISCC version: " + (& $iscc /? 2>&1 | Select-Object -First 1)
           & $iscc "/Obuild\release" "src\installer\nova-clean.iss"
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
           Get-ChildItem build\release\NovaClean-Setup-*.exe |
@@ -109,25 +123,31 @@ jobs:
       # PC; v0.1.1's gate proved install + service + launch + engine, but the
       # owner still found three faults on his own PC (pipe ACL denied the UI,
       # a binding crashed one screen, the layout overflowed 1366x768). From
-      # 0.1.2 the gate additionally drives the INSTALLED APP ITSELF in its
-      # hidden --smoke-test mode: IPC liveness, all 9 screens loaded against
+      # 0.1.2 the gate additionally drives the INSTALLED APP ITSELF via a
+      # smoke mode: IPC liveness, all 9 screens loaded against
       # the live service, layout + sidebar invariants at 1366x768, a real
       # end-to-end scan, a real monitor quarantine, and a full-window
       # screenshot of every screen for the owner's design review. Any failure
       # stops the job and the publish step below never runs.
-      - name: "SMOKE prep: ensure the service account's watched folders exist"
+      - name: "SMOKE prep: ensure the current user's watched folders exist"
         shell: pwsh
         run: |
-          # The user-mode monitor watches the SERVICE account's Desktop /
-          # Documents / Downloads (LocalSystem profile). On a fresh runner
-          # those folders may not exist yet; create them BEFORE install (the
-          # installer starts the service) so the monitor really watches them
-          # and the smoke mode can exercise the real quarantine path.
-          $profile = Join-Path $env:SystemRoot "System32\config\systemprofile"
-          foreach ($f in @("Desktop", "Documents", "Downloads")) {
-            New-Item -ItemType Directory -Force (Join-Path $profile $f) | Out-Null
+          # P1-003: the monitor now watches REAL user profiles (enumerated
+          # from the registry ProfileList), not the LocalSystem
+          # systemprofile tree — the old prep step pre-created
+          # systemprofile\Desktop/Documents/Downloads as a crutch and is
+          # deleted. The CURRENT (runner) user is one of the real profiles,
+          # so ensure ITS Desktop/Documents/Downloads exist BEFORE install
+          # (the installer starts the service) so the monitor really
+          # watches them and the smoke mode can exercise the real
+          # quarantine path.
+          foreach ($folder in @(
+              [Environment]::GetFolderPath('Desktop'),
+              [Environment]::GetFolderPath('MyDocuments'),
+              [Environment]::GetFolderPath('UserProfile') + "\Downloads")) {
+            if ($folder) { New-Item -ItemType Directory -Force $folder | Out-Null }
           }
-          "Watched-folder prep done under $profile"
+          "Watched-folder prep done for the current user ($env:USERNAME)"
 
       - name: "SMOKE 1/6: Install the freshly built installer silently"
         shell: pwsh
@@ -174,6 +194,23 @@ jobs:
           if ($content -match "STARTUP FAILED") { throw "Startup log contains a STARTUP FAILED entry" }
           $engineLine = ($content -split "`n" | Where-Object { $_ -match "Engine path:" } | Select-Object -Last 1)
           "Engine path resolved by the service: $engineLine"
+          # --- Phase 1 additions (P1-002): data-dir ACL policy held at startup ---
+          # ServiceCore.TraceStartup records an ACL-policy failure with the
+          # exact wording "DATA DIR ACL POLICY FAILED" (and the service then
+          # runs fail-secure). Its presence in the startup log fails the smoke.
+          if ($content -match "DATA DIR ACL POLICY FAILED") { throw "Startup log reports DATA DIR ACL POLICY FAILED - the data directory could not be brought into the P1-002 ACL policy" }
+          # Independently verify the installed data dir's root ACL: no Allow
+          # rule for Authenticated Users or Everyone may grant Read/List.
+          $dataAcl = Get-Acl (Join-Path $env:ProgramData "NovaClean")
+          $dataAcl.Access | ForEach-Object { "DATA DIR ACL: $($_.IdentityReference) $($_.AccessControlType) $($_.FileSystemRights) inherited=$($_.IsInherited)" }
+          $readMask = [int][System.Security.AccessControl.FileSystemRights]::ReadData -bor [int][System.Security.AccessControl.FileSystemRights]::GenericRead
+          $broadRead = $dataAcl.Access | Where-Object {
+            $_.AccessControlType -eq "Allow" -and
+            "$($_.IdentityReference)" -match "Authenticated Users|Everyone" -and
+            (([int]$_.FileSystemRights -band $readMask) -ne 0)
+          }
+          if ($broadRead) { throw "Data dir root ACL grants Read/List to a broad principal ($($broadRead[0].IdentityReference): $($broadRead[0].FileSystemRights)) - P1-002 policy violated" }
+          "Data dir ACL: no broad-principal Read/List on the root (P1-002 policy held)."
 
       - name: "SMOKE 4/6: Installed engine detects EICAR"
         shell: pwsh
@@ -193,6 +230,19 @@ jobs:
           } finally {
             Remove-Item $tmp -Force -ErrorAction SilentlyContinue
           }
+
+      - name: "SMOKE 4.5/6: Stage the test-only smoke driver next to the installed app (P1-028)"
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:ProgramFiles "NovaClean"
+          # The installer must NOT have shipped the driver:
+          if (Test-Path (Join-Path $app "NovaClean.SmokeDriver.exe")) { throw "SMOKE FAIL: the installer shipped the test-only smoke driver" }
+          # The shipped desktop binary must contain no smoke machinery:
+          $dllText = [System.IO.File]::ReadAllText((Join-Path $app "NovaClean.dll"), [System.Text.Encoding]::ASCII)
+          if ($dllText.Contains("--smoke-test")) { throw "SMOKE FAIL: shipped NovaClean.dll still contains the --smoke-test driver (P1-028)" }
+          Copy-Item build\publish\smoke-driver\* $app -Recurse -Force
+          if (-not (Test-Path (Join-Path $app "NovaClean.SmokeDriver.exe"))) { throw "Smoke driver staging failed" }
+          "Smoke driver staged for the gate (test-only; not part of the shipped product)."
 
       - name: "SMOKE 5/6: Desktop smoke mode - IPC liveness, all 9 screens, layout + sidebar, real scan, real quarantine, screenshots"
         shell: pwsh
@@ -215,7 +265,7 @@ jobs:
           if (Test-Path $crashLog) { Remove-Item $crashLog -Force }
           $resultPath = Join-Path $env:ProgramData "NovaClean\logs\smoke-result.json"
           if (Test-Path $resultPath) { Remove-Item $resultPath -Force }
-          $exe = Join-Path $env:ProgramFiles "NovaClean\NovaClean.exe"
+          $exe = Join-Path $env:ProgramFiles "NovaClean\NovaClean.SmokeDriver.exe"
           $smokeArgs = @("--smoke-test", "--smoke-scan-dir", $fixture, "--smoke-screenshots", $shots, "--smoke-out", $resultPath)
           $p = Start-Process $exe -ArgumentList $smokeArgs -PassThru
           if (-not $p.WaitForExit(900000)) {
@@ -287,9 +337,9 @@ jobs:
 
       - name: Upload owner-review screenshots (all 9 screens, full window, real installed app)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: nova-clean-0.1.2-screenshots
+          name: nova-clean-0.2.0-screenshots
           path: |
             build/smoke/screenshots/**
             build/smoke/smoke-result.json
@@ -297,7 +347,7 @@ jobs:
 
       - name: Upload smoke-test evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: novaclean-smoke-evidence
           path: build/smoke/**
@@ -352,7 +402,7 @@ jobs:
         shell: pwsh
         run: '"UNSIGNED DEVELOPMENT BUILD - no code-signing certificate was used." | Out-File build\release\UNSIGNED.txt'
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: novaclean-release-windows-x64-unsigned
           path: build/release/**
@@ -365,7 +415,7 @@ jobs:
           $tag = "${{ github.ref_name }}"
           $installer = Get-ChildItem build\release\NovaClean-Setup-*.exe | Select-Object -First 1
           if ($null -eq $installer) { throw "Installer exe not found in build\release" }
-          $notes = "NOVA Clean $tag - UNSIGNED development build (no code-signing certificate). Verify downloads with SHA256SUMS.txt. The installer registers the NOVA Clean Service (Automatic start, restart-on-failure recovery) and a per-user logon entry for the desktop app. This release passed the expanded CI smoke gate on the Windows runner: installer installed, service Running, engine detected EICAR, AND the installed app itself proved IPC liveness, loaded all 9 screens against the live service with clean layout at 1366x768, completed a real end-to-end scan detecting EICAR, quarantined a second EICAR through the real-time monitor, and produced a valid full-window screenshot of every screen (workflow artifact: nova-clean-0.1.2-screenshots)."
+          $notes = "NOVA Clean $tag - v0.2.0, the Phase 1 security-hardening release - UNSIGNED development build (no code-signing certificate). Verify downloads with SHA256SUMS.txt. Phase 1 hardened the security foundation: per-command named-pipe authorization, the hash-bound one-time agent approval gate, crash-recoverable integrity-checked quarantine, cloudflared trust verification, honest scan accounting, and the data-directory ACL policy. The installer registers the NOVA Clean Service (Automatic start, restart-on-failure recovery) and a per-user logon entry for the desktop app. This release passed the .NET service test gate (Phase 1 §10 proofs) and the expanded CI smoke gate on the Windows runner: installer installed, service Running, engine detected EICAR, AND the installed app itself proved IPC liveness, loaded all 9 screens against the live service with clean layout at 1366x768, completed a real end-to-end scan detecting EICAR, quarantined a second EICAR through the real-time monitor, and produced a valid full-window screenshot of every screen (workflow artifact: nova-clean-0.2.0-screenshots)."
           gh release create $tag --title "NOVA Clean $tag" --notes $notes $installer.FullName build\release\SHA256SUMS.txt build\release\UNSIGNED.txt
           if ($LASTEXITCODE -ne 0) {
             gh release upload $tag $installer.FullName build\release\SHA256SUMS.txt build\release\UNSIGNED.txt --clobber
