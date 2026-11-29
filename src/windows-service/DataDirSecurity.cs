@@ -24,6 +24,23 @@ namespace NovaClean.Service;
 /// be brought into (or verified against) policy; the caller must then fail
 /// securely (no Agent API listener, no tunnel) and log loudly.
 ///
+/// CREATOR OWNER MATERIALIZATION (v0.9.1, owner-PC bug): when a DACL
+/// containing CREATOR OWNER is applied to a directory, Windows
+/// materializes that ACE in the directory's OWN DACL as the SID of the
+/// directory's owner. On a real owner install the data directories are
+/// owned by the owner (the elevated installer ran as his admin account),
+/// so verification of the logs directory reads back a FullControl Allow
+/// ACE for the owner's SID where the policy wrote CREATOR OWNER — and
+/// v0.9.0 rejected it as "unexpected", so repair could never converge
+/// and the service ran degraded at every start (no Agent API listener,
+/// no tunnel). On SYSTEM installs CREATOR OWNER materializes as the
+/// SYSTEM SID, an ACE the policy already allows, which is why the CI
+/// gate never saw it. Verification therefore accepts, FOR THE LOGS
+/// DIRECTORY ONLY, an Allow FullControl ACE held by the directory's
+/// current owner as the materialized CREATOR OWNER entry. Nothing else
+/// is loosened: the same ACE on any other directory, or held by anyone
+/// other than the owner, or at less than FullControl, still fails.
+///
 /// Honest limit: this is a DACL check/repair, not a proof against an
 /// administrator or SYSTEM process that deliberately rewrites ACLs later.
 /// </summary>
@@ -96,6 +113,12 @@ public static class DataDirSecurity
     /// ACEs present, and no Allow ACE beyond the policy set (in particular no
     /// Authenticated Users / Everyone read anywhere, and on logs no
     /// Authenticated Users ACE other than the folder-level write-only one).
+    /// One materialized form is recognized (v0.9.1, see the class remarks):
+    /// on the logs directory, an Allow FullControl ACE held by the
+    /// directory's current owner — taken from the descriptor's owner field,
+    /// which for an on-disk read is the directory's real owner — counts as
+    /// the CREATOR OWNER entry, because that is what Windows turns the
+    /// CREATOR OWNER ACE into in the directory's own DACL.
     /// </summary>
     public static bool IsPolicyCompliant(DirectorySecurity security, bool isLogsDir, out string reason)
     {
@@ -104,6 +127,9 @@ public static class DataDirSecurity
             reason = "inheritance is enabled";
             return false;
         }
+        SecurityIdentifier? ownerSid = null;
+        try { ownerSid = security.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier; }
+        catch (Exception) { /* an in-memory descriptor may carry no owner; then no materialized ACE can be recognized */ }
         bool hasSystem = false, hasAdmins = false, hasCreatorOwner = false, hasAuWriteOnly = false;
         foreach (FileSystemAccessRule rule in security.GetAccessRules(true, false, typeof(SecurityIdentifier)))
         {
@@ -117,6 +143,12 @@ public static class DataDirSecurity
             if (sid == SystemSid && rights == fullControl) { hasSystem = true; continue; }
             if (sid == AdministratorsSid && rights == fullControl) { hasAdmins = true; continue; }
             if (isLogsDir && sid == CreatorOwnerSid && rights == fullControl) { hasCreatorOwner = true; continue; }
+            // The materialized CREATOR OWNER entry (v0.9.1): logs only,
+            // the directory's current owner only, FullControl only. The
+            // same ACE anywhere else, held by anyone else, or weaker,
+            // falls through to "unexpected" below.
+            if (isLogsDir && ownerSid != null && sid == ownerSid && rights == fullControl)
+            { hasCreatorOwner = true; continue; }
             if (isLogsDir && sid == AuthenticatedUsersSid
                 && rights == (FileSystemRights.WriteData | FileSystemRights.AppendData)
                 && rule.InheritanceFlags == InheritanceFlags.None)
