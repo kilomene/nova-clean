@@ -1,0 +1,143 @@
+{
+  "format": 1,
+  "restore": {
+    "/home/hatch/workspace/nova-clean/src/desktop-ui/NovaClean.Desktop.csproj": {}
+  },
+  "projects": {
+    "/home/hatch/workspace/nova-clean/src/desktop-ui/NovaClean.Desktop.csproj": {
+      "version": "0.4.0",
+      "restore": {
+        "projectUniqueName": "/home/hatch/workspace/nova-clean/src/desktop-ui/NovaClean.Desktop.csproj",
+        "projectName": "NovaClean",
+        "projectPath": "/home/hatch/workspace/nova-clean/src/desktop-ui/NovaClean.Desktop.csproj",
+        "packagesPath": "/home/hatch/.nuget/packages/",
+        "outputPath": "/home/hatch/workspace/nova-clean/src/desktop-ui/obj/",
+        "projectStyle": "PackageReference",
+        "configFilePaths": [
+          "/home/hatch/.nuget/NuGet/NuGet.Config"
+        ],
+        "originalTargetFrameworks": [
+          "net8.0-windows"
+        ],
+        "sources": {
+          "https://api.nuget.org/v3/index.json": {}
+        },
+        "frameworks": {
+          "net8.0-windows7.0": {
+            "targetAlias": "net8.0-windows",
+            "projectReferences": {
+              "/home/hatch/workspace/nova-clean/src/ipc/NovaClean.Ipc.csproj": {
+                "projectPath": "/home/hatch/workspace/nova-clean/src/ipc/NovaClean.Ipc.csproj"
+              }
+            }
+          }
+        },
+        "warningProperties": {
+          "warnAsError": [
+            "NU1605"
+          ]
+        },
+        "restoreAuditProperties": {
+          "enableAudit": "true",
+          "auditLevel": "low",
+          "auditMode": "direct"
+        }
+      },
+      "frameworks": {
+        "net8.0-windows7.0": {
+          "targetAlias": "net8.0-windows",
+          "imports": [
+            "net461",
+            "net462",
+            "net47",
+            "net471",
+            "net472",
+            "net48",
+            "net481"
+          ],
+          "assetTargetFallback": true,
+          "warn": true,
+          "downloadDependencies": [
+            {
+              "name": "Microsoft.WindowsDesktop.App.Ref",
+              "version": "[8.0.34, 8.0.34]"
+            }
+          ],
+          "frameworkReferences": {
+            "Microsoft.NETCore.App": {
+              "privateAssets": "all"
+            },
+            "Microsoft.WindowsDesktop.App.WPF": {
+              "privateAssets": "none"
+            }
+          },
+          "runtimeIdentifierGraphPath": "/home/hatch/workspace/.dotnet-sdk-8/sdk/8.0.428/PortableRuntimeIdentifierGraph.json"
+        }
+      }
+    },
+    "/home/hatch/workspace/nova-clean/src/ipc/NovaClean.Ipc.csproj": {
+      "version": "1.0.0",
+      "restore": {
+        "projectUniqueName": "/home/hatch/workspace/nova-clean/src/ipc/NovaClean.Ipc.csproj",
+        "projectName": "NovaClean.Ipc",
+        "projectPath": "/home/hatch/workspace/nova-clean/src/ipc/NovaClean.Ipc.csproj",
+        "packagesPath": "/home/hatch/.nuget/packages/",
+        "outputPath": "/home/hatch/workspace/nova-clean/src/ipc/obj/",
+        "projectStyle": "PackageReference",
+        "configFilePaths": [
+          "/home/hatch/.nuget/NuGet/NuGet.Config"
+        ],
+        "originalTargetFrameworks": [
+          "net8.0"
+        ],
+        "sources": {
+          "https://api.nuget.org/v3/index.json": {}
+        },
+        "frameworks": {
+          "net8.0": {
+            "targetAlias": "net8.0",
+            "projectReferences": {}
+          }
+        },
+        "warningProperties": {
+          "warnAsError": [
+            "NU1605"
+          ]
+        },
+        "restoreAuditProperties": {
+          "enableAudit": "true",
+          "auditLevel": "low",
+          "auditMode": "direct"
+        }
+      },
+      "frameworks": {
+        "net8.0": {
+          "targetAlias": "net8.0",
+          "imports": [
+            "net461",
+            "net462",
+            "net47",
+            "net471",
+            "net472",
+            "net48",
+            "net481"
+          ],
+          "assetTargetFallback": true,
+          "warn": true,
+          "downloadDependencies": [
+            {
+              "name": "Microsoft.WindowsDesktop.App.Ref",
+              "version": "[8.0.34, 8.0.34]"
+            }
+          ],
+          "frameworkReferences": {
+            "Microsoft.NETCore.App": {
+              "privateAssets": "all"
+            }
+          },
+          "runtimeIdentifierGraphPath": "/home/hatch/workspace/.dotnet-sdk-8/sdk/8.0.428/PortableRuntimeIdentifierGraph.json"
+        }
+      }
+    }
+  }
+}
