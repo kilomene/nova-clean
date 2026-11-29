@@ -2,6 +2,75 @@
 
 All notable changes to NOVA Clean are documented here.
 
+## [0.4.0] — Phase 3 — complete full-system scanner
+
+Full Scan becomes what its name says (spec: `docs/FULL_SCAN.md`):
+
+### Full-system scope and safe traversal
+- **Every supported local volume, from its root.** Full Scan enumerates
+  all mounted volumes (fixed + RAM always; removable per the new
+  `fullScanIncludeRemovable` policy setting; network/optical/not-ready
+  recorded with reasons; same-serial aliases scanned once). System
+  volume coverage includes Windows, System32, WinSxS, both Program
+  Files, ProgramData, ALL user profiles, Recycle Bin, hidden + system
+  entries — never just the current user.
+- **Safe traversal (`FullScanWalker`):** directory reparse points are
+  never descended (loop/escape prevention) and every skip is recorded
+  with its reason; canonical-path dedupe across overlapping roots;
+  long paths via `\\?\` verbatim form (service + engine); Unicode
+  throughout; permission/vanished/I-O errors counted per directory;
+  files counted changed when size/mtime moves mid-scan; a 2,000,000
+  file enumeration bound that reports truncation instead of faking
+  completeness. The Rust engine's batch scanner implements the same
+  policy and its Full mode now starts from mounted volume roots.
+
+### Coverage reporting
+- **`ScanCoverageDto` on every scan:** volumes/directories/files
+  discovered vs fully/partially analyzed vs unsupported vs
+  inaccessible vs skipped vs changed, stream counts, threats,
+  quarantine integrity, the exclusions in force (named), and honesty
+  notes. Surfaced in the UI (Scan Center coverage card, Scan Running
+  live line).
+- **Final status in the spec vocabulary** — `<Mode> scan completed` /
+  `with exclusions` / `with inaccessible files` / `incomplete` /
+  `cancelled` / `Threats detected` / `Threats remediated` /
+  `Verification required` — computed from measured coverage; plain
+  "completed" requires complete coverage.
+
+### Special areas, streams, processes
+- **System areas (Full Scan, read-only):** services, drivers,
+  scheduled tasks, startup entries (machine + loadable per-user
+  hives), boot-loader presence, EFI reachability, and Defender
+  security configuration are investigated from trusted metadata;
+  missing or user-writable-located binaries are findings; referenced
+  binaries outside the roots are engine-scanned. Nothing is modified,
+  repaired or deleted.
+- **NTFS alternate data streams:** named streams enumerated and
+  engine-scanned on Full/Custom scans; engine detections and
+  executable-content (MZ) streams on non-executable hosts are flagged
+  (the latter as *suspicious*, never as confirmed malware).
+- **Process inspection (`process.inspect`, read-only IPC tier):** a
+  separate, explicitly labelled metadata inspection — executable
+  paths, on-disk hashes, module counts, indicators. **Not a memory
+  scan**, never part of disk coverage. New card on the Protection
+  screen.
+
+### Reliability and policy
+- **Resume:** cancelled/failed scans leave a checkpoint; `scan.start`
+  accepts `resume: true` (Scan Center shows a Resume button when an
+  interrupted scan exists). Checkpoints are written every 500 files
+  and deleted on completion.
+- **Low-priority mode:** new `scanLowPriority` setting runs scans on a
+  below-normal-priority thread.
+- **Exclusions:** none silent. The quarantine store is excluded from
+  recursive scanning and verified instead by an independent integrity
+  check (stored-object hashes re-verified; counts in the report; a
+  failure forces "Verification required").
+- **Raw disk:** explicitly NOT included — no code reads or writes
+  partition tables, boot sectors or EFI contents. Firmware, process
+  memory, encrypted/unmountable volumes and unmounted EFI contents
+  remain outside coverage and are listed as such in docs/FULL_SCAN.md.
+
 ## [0.3.0] — Phase 2 — real offline detection engine
 
 Phase 2 closes audit finding P1-017: the signature database is no longer
