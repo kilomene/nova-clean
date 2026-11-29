@@ -74,6 +74,10 @@ public static class SmokeTest
         public bool ServiceConnected { get; set; }
         public string? HealthServiceState { get; set; }
         public bool HealthEngineAvailable { get; set; }
+        /// <summary>Phase 2 gate evidence: the definitions version + state + rule count the SERVICE reports from the engine-verified package.</summary>
+        public string? DefinitionsVersion { get; set; }
+        public string? DefinitionsStatus { get; set; }
+        public int DefinitionRuleCount { get; set; }
         public string? WatchedFolder { get; set; }
         public List<ViewResult> Views { get; } = new List<ViewResult>();
         public bool SidebarOk { get; set; }
@@ -147,6 +151,9 @@ public static class SmokeTest
                 result.ServiceConnected = true;
                 result.HealthServiceState = health.ServiceState;
                 result.HealthEngineAvailable = health.EngineAvailable;
+                result.DefinitionsVersion = health.DefinitionsVersion;
+                result.DefinitionsStatus = health.DefinitionsStatus;
+                result.DefinitionRuleCount = health.DefinitionRuleCount;
             }
             catch (Exception ex)
             {
