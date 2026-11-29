@@ -48,6 +48,29 @@ signature <Ed25519 signature over every preceding line, LF-joined>
   `%ProgramData%\NovaClean\definitions\defs.db` (with `onlyifdoesntexist`,
   so upgrades never clobber a newer applied package).
 
+## Online updates (Phase 7)
+
+Setting `definitionsUpdateUrl` (owner set, privileged IPC) names ONE
+online source for the same signed package. An update check with nothing
+staged downloads the package from that source and runs it through the
+identical engine verification + atomic activation as a staged package:
+
+- Transport policy fails closed: HTTPS only (plain HTTP accepted solely
+  for a loopback host, so the channel can be exercised against a local
+  mock), no redirects followed, 30 second timeout, 16 MiB streaming cap.
+- The download lands in a temp file that is deleted whatever happens;
+  only the engine's atomic activation can replace the active package, so
+  an interrupted check leaves the local scanner exactly as it was.
+- An unreachable source reports `update-server-unavailable`; a package
+  that fails signature, content hash, expiration or counter checks
+  reports `rejected`. Local definitions never move on a failed check.
+- Only definitions are ever downloaded. No program binary is fetched or
+  applied by an update check; program updates remain signed installer
+  releases. The legacy HMAC manifest path is verification only, as
+  before.
+- Manual staged packages keep working exactly as described below and
+  take precedence over the online source.
+
 ## Update discipline
 
 - Staging: place a package at `%ProgramData%\NovaClean\updates\definitions-package.db`
@@ -56,6 +79,11 @@ signature <Ed25519 signature over every preceding line, LF-joined>
   `updates\applied\`.
 - **Rollback protection:** activation requires a strictly greater
   `counter` than the active package. Replays and downgrades are refused.
+- **Expiration (Phase 7):** an update package past its `expires_unix_day`
+  is refused at activation (`Expired`), however valid its signature. An
+  already installed package that later expires still loads and scans,
+  reported as expired everywhere — stale definitions must never be newly
+  applied, but their aging must not blind the product either.
 - **Atomic activation:** the new package is written to a temp file,
   fsynced, and renamed over `defs.db`. The outgoing package becomes
   `defs.previous.db` (one-step rollback via `defs-rollback`).
