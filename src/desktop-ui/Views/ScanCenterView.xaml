@@ -18,17 +18,34 @@
           <StackPanel><Image Style="{StaticResource Nova.Icon.Tile}" Source="pack://application:,,,/Assets/icons/icon-scan.png" Margin="0,0,0,8" HorizontalAlignment="Left"/><TextBlock Text="Quick Scan" Style="{StaticResource Nova.Text.Heading}"/><TextBlock Text="Desktop, Documents, Downloads" Style="{StaticResource Nova.Text.Caption}" Margin="0,4,0,0"/></StackPanel>
         </Button>
         <Button Style="{StaticResource Nova.ScanTile}" Command="{Binding FullScanCommand}">
-          <StackPanel><Image Style="{StaticResource Nova.Icon.Tile}" Source="pack://application:,,,/Assets/icons/icon-shield.png" Margin="0,0,0,8" HorizontalAlignment="Left"/><TextBlock Text="Full Scan" Style="{StaticResource Nova.Text.Heading}"/><TextBlock Text="All fixed drives" Style="{StaticResource Nova.Text.Caption}" Margin="0,4,0,0"/></StackPanel>
+          <StackPanel><Image Style="{StaticResource Nova.Icon.Tile}" Source="pack://application:,,,/Assets/icons/icon-shield.png" Margin="0,0,0,8" HorizontalAlignment="Left"/><TextBlock Text="Full Scan" Style="{StaticResource Nova.Text.Heading}"/><TextBlock Text="Every local volume, from its root" Style="{StaticResource Nova.Text.Caption}" Margin="0,4,0,0"/></StackPanel>
         </Button>
         <Button Style="{StaticResource Nova.ScanTile}" Command="{Binding CustomScanCommand}">
           <StackPanel><Image Style="{StaticResource Nova.Icon.Tile}" Source="pack://application:,,,/Assets/icons/icon-dashboard.png" Margin="0,0,0,8" HorizontalAlignment="Left"/><TextBlock Text="Custom Scan" Style="{StaticResource Nova.Text.Heading}"/><TextBlock Text="Folders you pick below" Style="{StaticResource Nova.Text.Caption}" Margin="0,4,0,0"/></StackPanel>
         </Button>
       </WrapPanel>
 
+      <Border Style="{StaticResource Nova.Card}" Margin="0,10,0,0"
+              Visibility="{Binding HasInterruptedScan, Converter={StaticResource BoolToVis}}">
+        <StackPanel>
+          <TextBlock Text="Interrupted scan" Style="{StaticResource Nova.Text.Heading}"/>
+          <TextBlock Text="{Binding InterruptedScanText}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,6,0,0"/>
+          <Button Content="Resume interrupted scan" Style="{StaticResource Nova.Button.Secondary}" Command="{Binding ResumeScanCommand}" HorizontalAlignment="Left" Margin="0,10,0,0"/>
+        </StackPanel>
+      </Border>
+
       <Border Style="{StaticResource Nova.Card}" Margin="0,10,0,0">
         <StackPanel>
           <TextBlock Text="Last scan" Style="{StaticResource Nova.Text.Heading}"/>
           <TextBlock Text="{Binding LastScanDetail}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,6,0,0"/>
+        </StackPanel>
+      </Border>
+
+      <Border Style="{StaticResource Nova.Card}" Margin="0,10,0,0">
+        <StackPanel>
+          <TextBlock Text="Coverage report" Style="{StaticResource Nova.Text.Heading}"/>
+          <TextBlock Text="Measured coverage from the service — what was discovered, analyzed, skipped or could not be read. A scan never claims 100% it did not earn." Style="{StaticResource Nova.Text.Caption}" Margin="0,4,0,0"/>
+          <TextBlock Text="{Binding CoverageDetail}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,6,0,0"/>
         </StackPanel>
       </Border>
 
