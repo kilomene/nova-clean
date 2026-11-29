@@ -158,7 +158,10 @@ public sealed class StateStore
         AgentTunnelEnabled = s.AgentTunnelEnabled,
         AgentTunnelHostname = s.AgentTunnelHostname,
         FullScanIncludeRemovable = s.FullScanIncludeRemovable,
-        ScanLowPriority = s.ScanLowPriority
+        ScanLowPriority = s.ScanLowPriority,
+        UsbScanOnConnect = s.UsbScanOnConnect,
+        RansomwareGuardEnabled = s.RansomwareGuardEnabled,
+        ProcessWatchEnabled = s.ProcessWatchEnabled
     };
 }
 
@@ -175,7 +178,10 @@ public sealed class ServiceState
         AgentAccessEnabled = false, // Phase 9: OFF until the owner enables it in Settings.
         BootScanEnabled = false, // Boot quick-scan: OFF until the owner enables it in Settings.
         AgentTunnelEnabled = false, // Tunnel: OFF until the owner enables it on the Agent Access screen.
-        AgentTunnelHostname = "win-agt.novamail.store"
+        AgentTunnelHostname = "win-agt.novamail.store",
+        UsbScanOnConnect = true, // Phase 4: scan removable media on connect.
+        RansomwareGuardEnabled = true, // Phase 4: multi-signal ransomware guard.
+        ProcessWatchEnabled = true // Phase 4: process-start observation layer.
     };
     public DateTimeOffset? LastScheduledScanDate { get; set; }
     public bool AgentKillSwitchEngaged { get; set; }
