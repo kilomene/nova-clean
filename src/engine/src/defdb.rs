@@ -496,9 +496,16 @@ impl DefsStore {
         let tmp = self.dir.join("defs.db.tmp");
         std::fs::write(&tmp, package_text).map_err(|e| DefsError::Io(e.to_string()))?;
         // fsync the staged file before the rename so a crash cannot leave
-        // a torn active package behind the rename.
+        // a torn active package behind the rename. The handle must be
+        // opened WRITABLE: on Windows, FlushFileBuffers (sync_all) on a
+        // read-only handle fails with ACCESS_DENIED — the exact failure
+        // the v0.3.0 gate caught on the Windows runner (Linux fsync
+        // accepts a read-only fd, which is why local tests passed).
         {
-            let f = std::fs::File::open(&tmp).map_err(|e| DefsError::Io(e.to_string()))?;
+            let f = std::fs::OpenOptions::new()
+                .write(true)
+                .open(&tmp)
+                .map_err(|e| DefsError::Io(e.to_string()))?;
             f.sync_all().map_err(|e| DefsError::Io(e.to_string()))?;
         }
         std::fs::rename(&tmp, &active).map_err(|e| DefsError::Io(e.to_string()))?;
