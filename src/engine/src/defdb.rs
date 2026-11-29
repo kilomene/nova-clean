@@ -96,6 +96,15 @@ pub enum DefsError {
     },
     /// No previous package exists to roll back to.
     NoPrevious,
+    /// Phase 7 section 1: an UPDATE package whose expiration day has
+    /// passed is rejected whole. (An already installed package that
+    /// later expires still loads and scans, reported as expired:
+    /// definitions going stale must not blind the product, but stale
+    /// definitions must never be newly applied.)
+    Expired {
+        expires: u64,
+        today: u64,
+    },
     Io(String),
 }
 impl std::fmt::Display for DefsError {
@@ -463,6 +472,12 @@ impl DefsStore {
     /// activation unless there is no active file at all).
     pub fn apply_package(&self, package_text: &str, today: u64) -> Result<DefsMeta, DefsError> {
         let loaded = parse_and_verify(package_text, &self.public_key, today)?;
+        if loaded.expired {
+            return Err(DefsError::Expired {
+                expires: loaded.meta.expires_unix_day,
+                today,
+            });
+        }
         std::fs::create_dir_all(&self.dir).map_err(|e| DefsError::Io(e.to_string()))?;
         let active = self.active_path();
         if active.exists() {
@@ -652,6 +667,25 @@ mod tests {
         let pkg = build_package(&meta(1), &rules(), &SEED);
         let loaded = parse_and_verify(&pkg, &pk(), 201).unwrap();
         assert!(loaded.expired);
+    }
+
+    #[test]
+    fn expired_package_apply_is_rejected() {
+        // Phase 7 section 1: expired definitions must never be APPLIED,
+        // even when correctly signed and newer than the active package.
+        let (store, dir) = store("expired-apply");
+        let pkg = build_package(&meta(1), &rules(), &SEED);
+        assert_eq!(
+            store.apply_package(&pkg, 201).unwrap_err(),
+            DefsError::Expired {
+                expires: 200,
+                today: 201
+            }
+        );
+        let (loaded, status) = store.load_active(201);
+        assert!(loaded.is_none());
+        assert_eq!(status.state, "missing");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
