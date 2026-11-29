@@ -32,6 +32,8 @@
   mechanism.
 - **Security Center:** registration as a recognised antivirus requires
   meeting Microsoft's requirements; NOVA Clean does not falsely register
-  or claim recognition it has not earned.
+  or claim recognition it has not earned. Phase 4 assessed this in full
+  (`docs/SECURITY_CENTER.md`): no WSC registration is made, and the
+  release gate verifies Defender's state is unchanged by the install.
 - **Coexistence:** Defender and Firewall are left fully enabled and
   untouched.
