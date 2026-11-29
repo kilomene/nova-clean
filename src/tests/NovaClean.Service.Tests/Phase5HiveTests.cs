@@ -157,8 +157,13 @@ public sealed class Phase5HiveTests
             W16(p + 0x02, 0x20);   // KEY_COMP_NAME: name stored compressed/ASCII
             W32(p + 0x14, (uint)key.SubKeys.Count);
             W32(p + 0x1C, (uint)(key.SubkeyListOffset < 0 ? 0 : key.SubkeyListOffset));
-            W32(p + 0x28, (uint)key.Values.Count);
-            W32(p + 0x2C, (uint)(key.ValueListOffset < 0 ? 0 : key.ValueListOffset));
+            // Value count/list at 0x24/0x28 — the REAL regf layout,
+            // verified against `reg save` hives. (This writer previously
+            // wrote them at 0x28/0x2C, matching a parser bug; the pair of
+            // them hid the bug from every synthetic test until the
+            // release gate's real-hive fixtures exposed it.)
+            W32(p + 0x24, (uint)key.Values.Count);
+            W32(p + 0x28, (uint)(key.ValueListOffset < 0 ? 0 : key.ValueListOffset));
             W16(p + 0x48, (ushort)nameBytes.Length);
             PutBytes(p + 0x4C, nameBytes);
 
