@@ -55,6 +55,27 @@ public sealed class SettingsViewModel : ViewModelBase
         set { if (Set(ref _scanLowPriority, value) && !_loading) _ = SaveBoolAsync("scanLowPriority", value); }
     }
 
+    private bool _usbScanOnConnect;
+    public bool UsbScanOnConnect
+    {
+        get => _usbScanOnConnect;
+        set { if (Set(ref _usbScanOnConnect, value) && !_loading) _ = SaveBoolAsync("usbScanOnConnect", value); }
+    }
+
+    private bool _ransomwareGuardEnabled;
+    public bool RansomwareGuardEnabled
+    {
+        get => _ransomwareGuardEnabled;
+        set { if (Set(ref _ransomwareGuardEnabled, value) && !_loading) _ = SaveBoolAsync("ransomwareGuardEnabled", value); }
+    }
+
+    private bool _processWatchEnabled;
+    public bool ProcessWatchEnabled
+    {
+        get => _processWatchEnabled;
+        set { if (Set(ref _processWatchEnabled, value) && !_loading) _ = SaveBoolAsync("processWatchEnabled", value); }
+    }
+
     public ObservableCollection<string> Exclusions { get; } = new ObservableCollection<string>();
 
     private string _newExclusion = "";
@@ -104,6 +125,9 @@ public sealed class SettingsViewModel : ViewModelBase
             BootScanEnabled = s.BootScanEnabled;
             FullScanIncludeRemovable = s.FullScanIncludeRemovable;
             ScanLowPriority = s.ScanLowPriority;
+            UsbScanOnConnect = s.UsbScanOnConnect;
+            RansomwareGuardEnabled = s.RansomwareGuardEnabled;
+            ProcessWatchEnabled = s.ProcessWatchEnabled;
             Exclusions.Clear();
             foreach (string e in s.Exclusions) Exclusions.Add(e);
         });
