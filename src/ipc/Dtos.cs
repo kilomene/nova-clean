@@ -120,6 +120,10 @@ public sealed class DetectionDto
     public string Severity { get; set; } = "";
     public string Detail { get; set; } = "";
     public DateTimeOffset DetectedAtUtc { get; set; }
+    /// <summary>SHA-256 (hex) of the detected file, when the scan side computed one. The approval gate always re-computes at propose time and binds the plan to its own computed value.</summary>
+    public string? Sha256 { get; set; }
+    /// <summary>Detection confidence (0..1) when the scan side reports one; shown to the owner in the consent prompt.</summary>
+    public double? Confidence { get; set; }
 }
 
 public sealed class ScanStatusResult
@@ -134,6 +138,14 @@ public sealed class ScanStatusResult
     public DateTimeOffset? FinishedAtUtc { get; set; }
     public string Message { get; set; } = "";
     public DetectionDto[] Detections { get; set; } = Array.Empty<DetectionDto>();
+    /// <summary>Files the engine errored on — never counted as scanned (P1-010).</summary>
+    public int FilesErrored { get; set; }
+    /// <summary>Directories the walk could not enter (access denied etc.) (P1-010).</summary>
+    public int DirectoriesInaccessible { get; set; }
+    /// <summary>Files skipped because of owner exclusions — never counted as scanned (P1-010).</summary>
+    public int FilesExcluded { get; set; }
+    /// <summary>Files only partly inspected (e.g. archives with unscanned entries) (P1-010/P1-022).</summary>
+    public int FilesPartiallyScanned { get; set; }
 }
 
 public sealed class QuarantineItemDto
@@ -219,7 +231,17 @@ public sealed class AgentStatusResult
     public string PendingPlanSummary { get; set; } = "";
     /// <summary>Owner consent recorded for PendingPlanId via the local UI only.</summary>
     public bool ConsentGranted { get; set; }
-    /// <summary>disabled | not-configured | starting | running | failed | stopped — from the tunnel supervisor.</summary>
+    /// <summary>When the pending plan was proposed (UTC); empty/null when no plan is pending.</summary>
+    public DateTimeOffset? PendingPlanProposedAtUtc { get; set; }
+    /// <summary>When the pending plan expires (proposed + 15 minutes). Execution after this is refused and the plan invalidated.</summary>
+    public DateTimeOffset? PendingPlanExpiresAtUtc { get; set; }
+    /// <summary>Full per-action detail of the pending plan — path, hash, detection name, confidence, action, impact, recovery — so the UI consent prompt can show the owner exactly what was approved (spec §3 display list).</summary>
+    public PlanActionDto[] PendingPlanActions { get; set; } = Array.Empty<PlanActionDto>();
+    /// <summary>False when the last agent-audit.jsonl write failed (P1-029); health surfaces this as degraded.</summary>
+    public bool AuditLogHealthy { get; set; } = true;
+    /// <summary>The audit-write failure, when AuditLogHealthy is false.</summary>
+    public string? AuditLogError { get; set; }
+    /// <summary>stopped | process-running | connected | failed | not-configured — from the tunnel supervisor. "connected" is set only after cloudflared reports a registered tunnel connection.</summary>
     public string TunnelState { get; set; } = "disabled";
     /// <summary>Configured public tunnel hostname (win-agt.novamail.store by decision of the owner).</summary>
     public string TunnelHostname { get; set; } = "win-agt.novamail.store";
@@ -227,6 +249,29 @@ public sealed class AgentStatusResult
     public string TunnelDetail { get; set; } = "";
     /// <summary>Currently valid paired agent sessions.</summary>
     public int PairedSessions { get; set; }
+}
+
+/// <summary>One action of a pending remediation plan, as shown to the owner in the consent prompt.</summary>
+public sealed class PlanActionDto
+{
+    /// <summary>quarantine-file | quarantine-restore | quarantine-delete</summary>
+    public string Type { get; set; } = "";
+    /// <summary>File path for quarantine-file; the recorded original path for quarantine-restore/delete.</summary>
+    public string Path { get; set; } = "";
+    /// <summary>Opaque quarantine id for quarantine-restore/delete actions; empty otherwise.</summary>
+    public string QuarantineId { get; set; } = "";
+    public string Reason { get; set; } = "";
+    /// <summary>SHA-256 (hex) the approval is bound to, captured at propose time.</summary>
+    public string? Sha256 { get; set; }
+    public long SizeBytes { get; set; }
+    public string? DetectionName { get; set; }
+    /// <summary>critical | high | medium | low, when the action came from a detection.</summary>
+    public string? Severity { get; set; }
+    public double? Confidence { get; set; }
+    /// <summary>Plain-language impact note shown before approval.</summary>
+    public string Impact { get; set; } = "";
+    /// <summary>Plain-language recovery note shown before approval.</summary>
+    public string Recovery { get; set; } = "";
 }
 
 public sealed class AuditEntryDto
