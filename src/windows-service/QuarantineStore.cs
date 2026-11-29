@@ -367,6 +367,34 @@ public sealed class QuarantineStore
 
     public int Count { get { lock (_lock) { return _items.Count; } } }
 
+    /// <summary>The directory holding the neutralised stored objects
+    /// (&lt;dataDir&gt;\quarantine). Phase 3: scans exclude this directory
+    /// from recursive scanning and verify it independently instead (§8).</summary>
+    public string StoreDirectory => _dir;
+
+    /// <summary>
+    /// Phase 3 §8 independent integrity check: re-hash every stored object
+    /// (de-transformed) against the hash recorded at quarantine time.
+    /// Returns (checked, failed) — an object whose stored file is missing
+    /// or whose content no longer hashes to the recorded value counts as
+    /// failed. Read-only: nothing is restored, moved or deleted here.
+    /// </summary>
+    public (int Checked, int Failed) VerifyAllIntegrity()
+    {
+        QuarantineItemDto[] snapshot;
+        lock (_lock) { snapshot = _items.ToArray(); }
+        int failed = 0;
+        foreach (QuarantineItemDto item in snapshot)
+        {
+            string stored = StoredPath(item.Id);
+            bool ok;
+            try { ok = File.Exists(stored) && VerifyStoredObject(item.Id, stored, item.Sha256); }
+            catch (Exception) { ok = false; }
+            if (!ok) failed++;
+        }
+        return (snapshot.Length, failed);
+    }
+
     public QuarantineItemDto[] List()
     {
         lock (_lock) { return _items.ToArray(); }
