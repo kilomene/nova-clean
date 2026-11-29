@@ -1,0 +1,35 @@
+# NOVA Clean seed definition database — SOURCE (unsigned).
+#
+# This file is the human-authored source for the bundled definitions
+# package. It is signed offline with the release vault key by
+# `novaclean-defsign build` to produce signatures/defs.db, the signed
+# package the installer bundles. The engine NEVER loads this source
+# file; it loads only the signed package and verifies its Ed25519
+# signature against the compiled-in release public key.
+#
+# CONTENT POLICY (binding): every rule here is either (a) the public
+# EICAR antivirus test standard, or (b) a synthetic test signature
+# authored by Nova Inc for its own harmless test fixtures (the
+# NOVACLEAN-SYNTHETIC-TEST-* markers). No third-party vendor database,
+# no real malware sample, and no real-world malware hash is included.
+# This seed proves the pipeline end to end; it is NOT real-world
+# malware coverage — see docs/DEFINITIONS.md for the honest scope.
+#
+# Rule syntax (defdb v2):
+#   hash    <sha256> <severity> <class> <family> <source> <name...>
+#   pattern <id> <severity> <expiry|-> <class> <family> <source> <name...> hex:<hex>
+version 2026.11.29
+counter 1
+valid_days 365
+# --- The EICAR test standard (public test artifact, not malware) ---
+hash 275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f high malware TestFile eicar-standard EICAR-Test-File
+pattern TEST.EICAR.001 high - malware TestFile eicar-standard EICAR-Test-File hex:58354f2150254041505b345c505a58353428505e2937434329377d2445494341522d5354414e444152442d414e544956495255532d544553542d46494c452124482b482a
+# --- Synthetic self-authored test families (harmless fixtures) ---
+hash 89493142e0b598128c499bef2384853b395e0838c6c11a81ed354e945b65e58f high malware SynthAlpha novaclean-seed Test.Trojan.SynthAlpha
+pattern SYN.ALPHA.001 high - malware SynthAlpha novaclean-seed Test.Trojan.SynthAlpha hex:4e4f5641434c45414e2d53594e5448455449432d544553542d54524f4a414e2d414c5048412d3444324639413143
+pattern SYN.BETA.001 medium - malware SynthBeta novaclean-seed Test.Worm.SynthBeta hex:4e4f5641434c45414e2d53594e5448455449432d544553542d574f524d2d424554412d3831433345354437
+pattern SYN.DELTA.001 critical - malware SynthDelta novaclean-seed Test.Ransom.SynthDelta hex:4e4f5641434c45414e2d53594e5448455449432d544553542d52414e534f4d2d44454c54412d3245373742393043
+pattern SYN.EPSILON.001 medium - malware SynthEpsilon novaclean-seed Test.Script.Downloader.SynthEpsilon hex:4e4f5641434c45414e2d53594e5448455449432d544553542d444f574e4c4f414445522d455053494c4f4e2d3933413143344236
+# --- Synthetic potentially-unwanted test family (classification proof) ---
+hash f996e97162a9df3132918c463609f4759bda8011f16455a6a9b4d74e7c5ca588 low pua SynthGamma novaclean-seed Test.PUA.SynthGamma
+pattern SYN.GAMMA.001 low - pua SynthGamma novaclean-seed Test.PUA.SynthGamma hex:4e4f5641434c45414e2d53594e5448455449432d544553542d5055412d47414d4d412d3642303446324139
