@@ -39,6 +39,23 @@ included, and firmware, process memory, encrypted/unmountable volumes
 and unmounted EFI contents remain outside coverage — all stated in
 docs/FULL_SCAN.md rather than implied.
 
+**Phase 6 (v0.7.0) note:** the installer is now a complete offline
+package: every dependency is bundled (desktop, service, engine,
+self-contained .NET runtime, signed seed definitions, recovery
+components, verification key, offline documentation set, and the
+optional cloudflared component — official Cloudflare binary pinned by
+SHA-256 at build time, Authenticode-validated, hash-manifest installed,
+re-verified by the service before every launch; nothing is downloaded
+at install time or runtime). The release gate proves the offline claim
+with the product's egress firewall-blocked, proves the genuine
+cloudflared is accepted and a tampered copy refused, proves the honest
+"online intelligence unavailable" first-start state, and ends with a
+gating uninstall-cleanliness check (only the documented quarantine
+keep may remain). The release ships an SPDX SBOM, the dependency
+inventory and BUILD-INFO provenance; the Authenticode pipeline is
+wired but inert without the owner's certificate, so this build remains
+an UNSIGNED Alpha development build.
+
 **Phase 5 (v0.6.0) note:** offline recovery and trusted remediation
 are now shipped product surface, specified in `docs/RECOVERY.md`: live
 and offline persistence investigation with classified evidence (a
