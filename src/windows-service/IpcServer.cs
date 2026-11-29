@@ -26,7 +26,7 @@ public static class PipeAuthorization
     {
         Protocol.CmdHealth, Protocol.CmdScanStatus, Protocol.CmdQuarantineList,
         Protocol.CmdEventsList, Protocol.CmdSettingsGet, Protocol.CmdAgentStatus,
-        Protocol.CmdProcessInspect
+        Protocol.CmdProcessInspect, Protocol.CmdProtectionIncidents, Protocol.CmdUsbList
     };
 
     /// <summary>Commands restricted to SYSTEM / Administrators / the recorded owner SID.</summary>
@@ -35,7 +35,7 @@ public static class PipeAuthorization
         Protocol.CmdSettingsSet, Protocol.CmdScanStart, Protocol.CmdScanCancel,
         Protocol.CmdQuarantineRestore, Protocol.CmdQuarantineDelete, Protocol.CmdUpdatesCheck,
         Protocol.CmdAgentConsent, Protocol.CmdAgentKillSwitch, Protocol.CmdAgentRotateToken,
-        Protocol.CmdAgentAudit
+        Protocol.CmdAgentAudit, Protocol.CmdUsbImmunize
     };
 
     /// <summary>True when <paramref name="command"/> is in the privileged tier.</summary>
@@ -336,6 +336,23 @@ public sealed class IpcServer
                     return IpcResponse.Success(id, HandleAgentAudit(request));
                 case Protocol.CmdProcessInspect:
                     return IpcResponse.Success(id, HandleProcessInspect(request));
+                case Protocol.CmdProtectionIncidents:
+                    NoPayload(request);
+                    return IpcResponse.Success(id, new ProtectionIncidentsResult
+                    {
+                        Incidents = _core.Guard.RecentIncidents(50),
+                        TotalCount = _core.Guard.IncidentCount
+                    });
+                case Protocol.CmdUsbList:
+                    NoPayload(request);
+                    return IpcResponse.Success(id, new UsbListResult
+                    {
+                        Volumes = _core.Removable.CurrentVolumes(),
+                        Scans = _core.Removable.ScanRecords,
+                        ScanOnConnectEnabled = _core.State.GetSettings().UsbScanOnConnect
+                    });
+                case Protocol.CmdUsbImmunize:
+                    return IpcResponse.Success(id, HandleUsbImmunize(request));
                 default:
                     return IpcResponse.Error(id, ErrorCodes.UnknownCommand, "Unknown command: " + request.Command);
             }
@@ -400,6 +417,20 @@ public sealed class IpcServer
         }
     }
 
+    /// <summary>Phase 4: owner-invoked USB immunization. Privileged tier —
+    /// it writes to removable media, and only ever the single autorun.inf
+    /// directory documented in RemovableMediaMonitor.Immunize.</summary>
+    private UsbImmunizeResult HandleUsbImmunize(IpcRequest request)
+    {
+        var payload = RequirePayload<UsbImmunizePayload>(request);
+        if (string.IsNullOrWhiteSpace(payload.Root) || payload.Root.Length > 260)
+            throw new RequestException(ErrorCodes.InvalidField, "usb.immunize requires a volume root.");
+        var result = _core.Removable.Immunize(payload.Root);
+        _core.Log.Append("monitor", "USB immunization " + (result.Ok ? "completed" : "refused/failed") +
+            " for " + result.Root + ": " + result.Message);
+        return result;
+    }
+
     private ProcessInspectionResult HandleProcessInspect(IpcRequest request)
     {
         bool start = false;
@@ -449,6 +480,9 @@ public sealed class IpcServer
                 case "agentTunnelEnabled": settings.AgentTunnelEnabled = RequireBool(pair.Key, pair.Value); break;
                 case "fullScanIncludeRemovable": settings.FullScanIncludeRemovable = RequireBool(pair.Key, pair.Value); break;
                 case "scanLowPriority": settings.ScanLowPriority = RequireBool(pair.Key, pair.Value); break;
+                case "usbScanOnConnect": settings.UsbScanOnConnect = RequireBool(pair.Key, pair.Value); break;
+                case "ransomwareGuardEnabled": settings.RansomwareGuardEnabled = RequireBool(pair.Key, pair.Value); break;
+                case "processWatchEnabled": settings.ProcessWatchEnabled = RequireBool(pair.Key, pair.Value); break;
                 case "agentTunnelHostname":
                     {
                         string v = RequireString(pair.Key, pair.Value).Trim();
