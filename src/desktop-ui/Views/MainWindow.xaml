@@ -24,8 +24,8 @@
           <TextBlock Text="Security, honestly labelled." Style="{StaticResource Nova.Text.Caption}"/>
         </StackPanel>
 
-        <TextBlock DockPanel.Dock="Bottom" Margin="20,12" Style="{StaticResource Nova.Text.Caption}"
-                   Text="v0.1.2 — unsigned development build"/>
+        <TextBlock x:Name="VersionFooter" DockPanel.Dock="Bottom" Margin="20,12" Style="{StaticResource Nova.Text.Caption}"
+                   Text="unsigned development build"/>
 
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel Margin="0,10,0,0">
