@@ -23,6 +23,12 @@ public sealed class ScanRunningViewModel : ViewModelBase
     private string _stateSummary = "";
     public string StateSummary { get => _stateSummary; private set => Set(ref _stateSummary, value); }
 
+    private string _coverageLine = "";
+    public string CoverageLine { get => _coverageLine; private set => Set(ref _coverageLine, value); }
+
+    private string _finalStatusText = "";
+    public string FinalStatusText { get => _finalStatusText; private set => Set(ref _finalStatusText, value); }
+
     public bool IsRunning => State == "running";
 
     public AsyncRelayCommand CancelCommand { get; }
@@ -55,6 +61,10 @@ public sealed class ScanRunningViewModel : ViewModelBase
             FilesSummary = s.FilesScanned + (s.FilesTotal > 0 ? " / " + s.FilesTotal : "") + " file(s) scanned";
             StateSummary = "State: " + s.State + (s.Mode.Length > 0 ? " · Mode: " + s.Mode : "") +
                 (s.StartedAtUtc.HasValue ? " · Started: " + s.StartedAtUtc.Value.ToLocalTime().ToString("HH:mm:ss") : "");
+            CoverageLine = CoverageText.Compact(s.Coverage);
+            FinalStatusText = s.Coverage != null && s.Coverage.FinalStatus.Length > 0 && s.State != "running"
+                ? "Final status: " + s.Coverage.FinalStatus
+                : "";
         });
         if (IsPreview)
         {
