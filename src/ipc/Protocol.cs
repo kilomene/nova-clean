@@ -56,6 +56,18 @@ public static class Protocol
     public const string CmdProtectionIncidents = "protection.incidents";
     public const string CmdUsbList = "usb.list";
     public const string CmdUsbImmunize = "usb.immunize";
+    // Phase 5 — offline recovery & trusted remediation. Investigation and
+    // status are read-only (they change nothing). Planning, execution,
+    // rollback and every offline-target operation are privileged: planning
+    // creates a hash-bound approval plan, execution consumes owner consent,
+    // and offline operations act on another installation's disk.
+    public const string CmdRecoveryInvestigate = "recovery.investigate";
+    public const string CmdRecoveryStatus = "recovery.status";
+    public const string CmdRecoveryPlan = "recovery.plan";
+    public const string CmdRecoveryExecute = "recovery.execute";
+    public const string CmdRecoveryRollback = "recovery.rollback";
+    public const string CmdRecoveryOfflineInvestigate = "recovery.offlineInvestigate";
+    public const string CmdRecoveryOfflinePlan = "recovery.offlinePlan";
 
     /// <summary>Every command the server will ever dispatch. Anything else is an error.</summary>
     public static readonly string[] AllCommands =
@@ -64,7 +76,9 @@ public static class Protocol
         CmdQuarantineList, CmdQuarantineRestore, CmdQuarantineDelete,
         CmdSettingsGet, CmdSettingsSet, CmdEventsList, CmdUpdatesCheck,
         CmdAgentConsent, CmdAgentKillSwitch, CmdAgentRotateToken, CmdAgentAudit, CmdAgentStatus,
-        CmdProcessInspect, CmdProtectionIncidents, CmdUsbList, CmdUsbImmunize
+        CmdProcessInspect, CmdProtectionIncidents, CmdUsbList, CmdUsbImmunize,
+        CmdRecoveryInvestigate, CmdRecoveryStatus, CmdRecoveryPlan, CmdRecoveryExecute,
+        CmdRecoveryRollback, CmdRecoveryOfflineInvestigate, CmdRecoveryOfflinePlan
     };
 
     /// <summary>
