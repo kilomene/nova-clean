@@ -11,9 +11,25 @@ string, health field, and document that describes it uses the words
 
 ## What it does
 
-- Watches the user's **Desktop, Documents, and Downloads** folders (resolved
-  via `Environment.GetFolderPath`, subdirectories included) for create /
-  change / rename / delete activity.
+- Watches **every real user profile's** Desktop, Documents, Downloads,
+  Startup (`AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup`)
+  and Temp (`AppData\Local\Temp`) folders that exist, subdirectories
+  included, for create / change / rename / delete activity. Profiles are
+  enumerated from the registry ProfileList
+  (`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList`),
+  skipping the SYSTEM / LocalService / NetworkService pseudo-profiles
+  (S-1-5-18/19/20) and any profile rooted under the Windows directory.
+  The service runs as LocalSystem, so its own special folders are the
+  SYSTEM profile's — those are **never** what is watched. The monitor
+  exposes the watched set per profile (`WatchedProfiles`), and when the
+  watched set is empty its state is **degraded**, never silently
+  "running".
+- On a watcher error (e.g. an internal-buffer overflow), the watchers are
+  recreated and a **bounded reconciliation sweep** (500 files per sweep,
+  counts logged) scans files new/changed since the monitor's last-seen
+  index. On service start, files changed since the recorded last-stop
+  time (`monitor-state.json` in the data dir) are reconciled the same
+  way, so activity while the service was stopped is not missed.
 - Watcher callbacks push events into a **bounded queue (512 entries,
   drop-oldest)** with a drop counter surfaced in `health.monitor` — a burst
   can never grow memory without limit.
@@ -21,8 +37,9 @@ string, health field, and document that describes it uses the words
   owner's exclusion list, and appends surviving events to the JSONL event log
   (`events.jsonl` in the service data dir). Clients see them by polling the
   `events.list` IPC command.
-- Files are read with **retry-on-lock** (a file the writer still holds is
-  retried briefly instead of erroring out).
+- On-sight scanning probes a file with `FileInfo.Length` plus a
+  share-mode try-open (retry-on-lock) — file content is **not** read into
+  service memory by the monitor; the engine reads the file itself.
 - If the Rust engine binary is installed, new/changed files are scanned on
   sight; a malicious verdict is moved into quarantine and logged as a
   `detection` event. If the engine is **not** installed, monitoring is
