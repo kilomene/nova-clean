@@ -45,7 +45,7 @@
 ; KEPT by default; removal is offered as an explicit owner choice (see [Code]).
 
 #define MyAppName "NOVA Clean"
-#define MyAppVersion "0.1.2"
+#define MyAppVersion "0.2.0"
 #define MyAppPublisher "Nova Inc"
 #define MyAppExeName "NovaClean.exe"
 #define MyServiceExeName "NovaCleanService.exe"
@@ -92,8 +92,14 @@ Source: "README-INSTALL.txt"; DestDir: "{app}"; Flags: ignoreversion
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "NOVA Clean"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue
 
 [Dirs]
-; Owner-placed tunnel configuration lives here (config.yml + credentials,
-; created at install time by the owner — never by this installer).
+; P1-002: the full data tree is created at install time so the icacls policy
+; step in [Run] can lock it down before the service first starts. Owner-placed
+; tunnel configuration lives in tunnel\ (config.yml + credentials, created by
+; the owner — never by this installer).
+Name: "{commonappdata}\NovaClean"
+Name: "{commonappdata}\NovaClean\quarantine"
+Name: "{commonappdata}\NovaClean\logs"
+Name: "{commonappdata}\NovaClean\updates"
 Name: "{commonappdata}\NovaClean\tunnel"
 
 [Icons]
@@ -107,9 +113,26 @@ Name: "{autodesktop}\NOVA Clean"; Filename: "{app}\{#MyAppExeName}"; IconFilenam
 Filename: "{sys}\sc.exe"; Parameters: "create {#MyServiceName} binPath= ""{app}\service\{#MyServiceExeName}"" start= auto DisplayName= ""NOVA Clean Service"""; StatusMsg: "Registering the NOVA Clean service..."; Flags: runhidden waituntilterminated
 Filename: "{sys}\sc.exe"; Parameters: "failure {#MyServiceName} reset= 86400 actions= restart/5000/restart/15000/restart/60000"; Flags: runhidden waituntilterminated
 Filename: "{sys}\sc.exe"; Parameters: "description {#MyServiceName} ""NOVA Clean protection service: user-mode monitoring, scanning via the Rust engine, quarantine. No kernel driver."""; Flags: runhidden waituntilterminated
+; P1-002 data-dir ACL policy (must match DataDirSecurity.cs exactly):
+; inheritance OFF everywhere; SYSTEM + Administrators FullControl (OI)(CI) on
+; root and every subdir; logs additionally gets CREATOR OWNER FullControl
+; (OI)(CI) (the interactive user owns/reads back the UI log files they create)
+; and Authenticated Users folder-level (WD,AD) ONLY — create/write files, no
+; read/list/delete. The service re-validates (and repairs) this DACL at every
+; startup and refuses to start the Agent API / tunnel if it cannot.
+Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\NovaClean"" /inheritance:r /grant:r ""*S-1-5-18:(OI)(CI)F"" ""*S-1-5-32-544:(OI)(CI)F"""; Flags: runhidden waituntilterminated
+Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\NovaClean\quarantine"" /inheritance:r /grant:r ""*S-1-5-18:(OI)(CI)F"" ""*S-1-5-32-544:(OI)(CI)F"""; Flags: runhidden waituntilterminated
+Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\NovaClean\updates"" /inheritance:r /grant:r ""*S-1-5-18:(OI)(CI)F"" ""*S-1-5-32-544:(OI)(CI)F"""; Flags: runhidden waituntilterminated
+Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\NovaClean\tunnel"" /inheritance:r /grant:r ""*S-1-5-18:(OI)(CI)F"" ""*S-1-5-32-544:(OI)(CI)F"""; Flags: runhidden waituntilterminated
+Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\NovaClean\logs"" /inheritance:r /grant:r ""*S-1-5-18:(OI)(CI)F"" ""*S-1-5-32-544:(OI)(CI)F"" ""*S-1-3-0:(OI)(CI)F"" ""*S-1-5-11:(WD,AD)"""; Flags: runhidden waituntilterminated
+; P1-001: record the owner SID — the SID of the user who launched this
+; (elevated) installer — so the service can authorize that specific user for
+; privileged IPC commands even when they are not a local administrator.
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""[IO.File]::WriteAllText('{commonappdata}\NovaClean\owner.sid', [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value)"""; Flags: runhidden waituntilterminated
 Filename: "{sys}\sc.exe"; Parameters: "start {#MyServiceName}"; StatusMsg: "Starting the NOVA Clean service..."; Flags: runhidden waituntilterminated
-; Offer to launch the UI after install.
-Filename: "{app}\{#MyAppExeName}"; Description: "Launch NOVA Clean"; Flags: nowait postinstall skipifsilent
+; Offer to launch the UI after install. P1-025: runasoriginaluser — the UI is
+; unprivileged by design and must NOT inherit the installer's elevated token.
+Filename: "{app}\{#MyAppExeName}"; Description: "Launch NOVA Clean"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [UninstallRun]
 ; Stop and remove the service BEFORE files are deleted ([UninstallRun] runs
@@ -127,6 +150,14 @@ Type: filesandordirs; Name: "{commonappdata}\NovaClean\agent-audit.jsonl"
 Type: filesandordirs; Name: "{commonappdata}\NovaClean\agent-token.txt"
 Type: filesandordirs; Name: "{commonappdata}\NovaClean\quarantine-index.json"
 Type: filesandordirs; Name: "{commonappdata}\NovaClean\logs"
+Type: filesandordirs; Name: "{commonappdata}\NovaClean\state-integrity.key"
+Type: filesandordirs; Name: "{commonappdata}\NovaClean\owner.sid"
+; P1-024: update staging (manifest + HMAC key) is deleted unconditionally.
+Type: filesandordirs; Name: "{commonappdata}\NovaClean\updates"
+; P1-024: the tunnel folder holds PRODUCT CREDENTIALS (config.yml + the
+; Cloudflare credentials file). Credentials must not outlive the product, so
+; the whole tunnel folder is deleted unconditionally at uninstall.
+Type: filesandordirs; Name: "{commonappdata}\NovaClean\tunnel"
 
 [Code]
 { Uninstall prompt component: quarantine is KEPT by default. The owner may
