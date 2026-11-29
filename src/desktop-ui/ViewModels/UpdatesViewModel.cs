@@ -14,6 +14,21 @@ public sealed class UpdatesViewModel : ViewModelBase
     private string _serviceVersion = "—";
     public string ServiceVersion { get => _serviceVersion; private set => Set(ref _serviceVersion, value); }
 
+    /// <summary>
+    /// Phase 6 §5: the online-intelligence state, stated plainly and NOT as
+    /// an error. This build has no cloud reputation service and no online
+    /// update source; local protection does not depend on either. The text
+    /// is set from the real load outcome (service reached / not reached /
+    /// design preview) — never assumed.
+    /// </summary>
+    private string _onlineIntelligence = "Not yet reported — the service has not been contacted in this session.";
+    public string OnlineIntelligence { get => _onlineIntelligence; private set => Set(ref _onlineIntelligence, value); }
+
+    public const string OnlineIntelligenceUnavailableText =
+        "Unavailable in this build — no cloud reputation service and no update server are configured. " +
+        "This is not an error: scanning, real-time monitoring, quarantine and remediation run entirely " +
+        "on this PC with the bundled, signature-verified definitions.";
+
     public AsyncRelayCommand CheckCommand { get; }
     public AsyncRelayCommand RefreshCommand { get; }
 
@@ -25,7 +40,7 @@ public sealed class UpdatesViewModel : ViewModelBase
 
     public override async Task LoadAsync()
     {
-        await TryServiceAsync(async delegate
+        bool reached = await TryServiceAsync(async delegate
         {
             var health = await Client.HealthAsync();
             EngineVersion = health.EngineAvailable
@@ -40,12 +55,16 @@ public sealed class UpdatesViewModel : ViewModelBase
                 : "No verified definitions package — state: " + (health.DefinitionsStatus.Length > 0 ? health.DefinitionsStatus : "not reported");
             ServiceVersion = (health.ServiceVersion.Length > 0 ? "v" + health.ServiceVersion : "—") +
                 " · state: " + health.ServiceState + " · protocol " + health.ProtocolVersion;
+            OnlineIntelligence = OnlineIntelligenceUnavailableText;
         });
+        if (!reached && IsOffline)
+            OnlineIntelligence = "Cannot be reported — the NOVA Clean service is not reachable from this screen.";
         if (IsPreview)
         {
             EngineVersion = "0.1.0 (SAMPLE)";
             DefinitionsVersion = "SAMPLE-2026.11.28";
             ServiceVersion = "v0.1.2 · state: running · protocol 1 (SAMPLE)";
+            OnlineIntelligence = "SAMPLE — " + OnlineIntelligenceUnavailableText;
         }
     }
 
