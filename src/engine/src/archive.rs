@@ -55,6 +55,13 @@ pub struct ArchiveReport {
     pub total_decompressed: usize,
     pub bomb_suspected: bool,
     pub error: Option<String>,
+    /// Entries that exist in the archive but were never enumerated
+    /// because the entry cap stopped extraction first (Phase 2 §4: every
+    /// skipped entry is reported). Callers MUST count these as unscanned
+    /// — before this field existed, a many-entries archive hit the cap,
+    /// the remainder vanished from the accounting, and the file could be
+    /// reported clean on partial inspection.
+    pub entries_not_enumerated: usize,
 }
 
 /// Reject absolute paths, drive letters, `..` components and backslash tricks.
@@ -97,6 +104,44 @@ fn u32le(b: &[u8], off: usize) -> Option<u32> {
         .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
 }
 
+/// Count the local-header entries from byte offset `from` onward
+/// (headers only, no data extraction) — used to account for entries past
+/// the extraction cap.
+fn count_zip_headers_from(bytes: &[u8], mut pos: usize) -> usize {
+    let mut count = 0usize;
+    while pos + 4 <= bytes.len() {
+        let sig = u32le(bytes, pos).unwrap_or(0);
+        if sig != 0x04034b50 {
+            break;
+        }
+        let comp_size = u32le(bytes, pos + 18).unwrap_or(0) as usize;
+        let name_len = u16le(bytes, pos + 26).unwrap_or(0) as usize;
+        let extra_len = u16le(bytes, pos + 28).unwrap_or(0) as usize;
+        count += 1;
+        pos = pos + 30 + name_len + extra_len + comp_size;
+    }
+    count
+}
+
+/// The total entry count recorded in the End Of Central Directory record
+/// (searched in the trailing 64 KiB, per the format's comment bound).
+fn zip_eocd_total_entries(bytes: &[u8]) -> Option<usize> {
+    if bytes.len() < 22 {
+        return None;
+    }
+    let start = bytes.len().saturating_sub(65_557);
+    let mut i = bytes.len() - 22;
+    loop {
+        if u32le(bytes, i) == Some(0x06054b50) {
+            return u16le(bytes, i + 10).map(|v| v as usize);
+        }
+        if i == start {
+            return None;
+        }
+        i -= 1;
+    }
+}
+
 pub fn extract_zip(bytes: &[u8], limits: &ArchiveLimits) -> ArchiveReport {
     let mut rep = ArchiveReport {
         format: "zip".into(),
@@ -110,6 +155,18 @@ pub fn extract_zip(bytes: &[u8], limits: &ArchiveLimits) -> ArchiveReport {
             // Local file header.
             if rep.entries.len() >= limits.max_entries {
                 rep.error = Some("entry count limit".into());
+                // Account for every entry past the cap: the EOCD total is
+                // authoritative; fall back to walking the remaining local
+                // headers when there is no readable EOCD.
+                rep.entries_not_enumerated = match zip_eocd_total_entries(bytes) {
+                    // The EOCD total is authoritative only when it exceeds
+                    // what was already enumerated — a malformed or
+                    // zero-filled EOCD falls back to the header walk.
+                    Some(total_entries) if total_entries > rep.entries.len() => {
+                        total_entries - rep.entries.len()
+                    }
+                    _ => count_zip_headers_from(bytes, pos),
+                };
                 break;
             }
             let flags = u16le(bytes, pos + 6).unwrap_or(0);
@@ -215,6 +272,20 @@ pub fn extract_tar(bytes: &[u8], limits: &ArchiveLimits) -> ArchiveReport {
         }
         if rep.entries.len() >= limits.max_entries {
             rep.error = Some("entry count limit".into());
+            // Account for every entry past the cap by walking the
+            // remaining headers (sizes only, no data extraction).
+            let mut rest = pos;
+            let mut remaining = 0usize;
+            while rest + 512 <= bytes.len() {
+                let h = &bytes[rest..rest + 512];
+                if h.iter().all(|&c| c == 0) {
+                    break;
+                }
+                let sz = parse_octal(&h[124..136]) as usize;
+                remaining += 1;
+                rest += 512 + sz.div_ceil(512) * 512;
+            }
+            rep.entries_not_enumerated = remaining;
             break;
         }
         let name = String::from_utf8_lossy(&hdr[0..100])
