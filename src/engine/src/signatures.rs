@@ -70,6 +70,31 @@ impl Severity {
     }
 }
 
+/// What a signature rule asserts about a matched file (Phase 2 §5).
+/// Classification is evidence-based: a rule may only carry `Malware` when
+/// it matches exact content (a full-file hash or a validated byte pattern)
+/// — never because of a file's name or location.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DetectionClass {
+    Malware,
+    PotentiallyUnwanted,
+}
+impl DetectionClass {
+    pub fn parse(s: &str) -> Option<DetectionClass> {
+        match s.to_ascii_lowercase().as_str() {
+            "malware" => Some(DetectionClass::Malware),
+            "pua" | "potentially-unwanted" => Some(DetectionClass::PotentiallyUnwanted),
+            _ => None,
+        }
+    }
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            DetectionClass::Malware => "malware",
+            DetectionClass::PotentiallyUnwanted => "pua",
+        }
+    }
+}
+
 /// Owned hash rule (loaded from a signature database file).
 #[derive(Debug, Clone)]
 pub struct HashRuleOwned {
@@ -77,6 +102,10 @@ pub struct HashRuleOwned {
     pub category: String,
     pub severity: Severity,
     pub sha256_hex: String,
+    /// Phase 2 metadata: classification, family, provenance of the rule.
+    pub class: DetectionClass,
+    pub family: String,
+    pub source: String,
 }
 /// Owned byte-pattern rule (loaded from a signature database file).
 #[derive(Debug, Clone)]
@@ -87,6 +116,10 @@ pub struct PatternRuleOwned {
     pub severity: Severity,
     pub pattern: Vec<u8>,
     pub expires_unix_day: Option<u64>,
+    /// Phase 2 metadata: classification, family, provenance of the rule.
+    pub class: DetectionClass,
+    pub family: String,
+    pub source: String,
 }
 
 /// The local signature database. NOVA Clean is OFFLINE-FIRST: the complete
@@ -97,6 +130,16 @@ pub struct SignatureDb {
     pub version: String,
     pub hash_rules: Vec<HashRuleOwned>,
     pub pattern_rules: Vec<PatternRuleOwned>,
+    /// Phase 2 verified-database metadata (zero/None for the built-in and
+    /// legacy v1 file loads): the monotonic package counter (rollback
+    /// protection), and the database validity window in unix days.
+    pub counter: u64,
+    pub created_unix_day: u64,
+    pub expires_unix_day: Option<u64>,
+    /// Lookup index over hash_rules (sha256 hex -> position), built by
+    /// `rebuild_index` after every load so `match_hash` is O(1) instead of
+    /// a linear scan per file (Phase 2 §6).
+    pub hash_index: std::collections::HashMap<String, usize>,
 }
 
 impl SignatureDb {
@@ -115,9 +158,21 @@ impl SignatureDb {
                 severity: r.severity.clone(),
                 pattern: r.pattern.to_vec(),
                 expires_unix_day: r.expires_unix_day,
+                class: DetectionClass::Malware,
+                family: "TestFile".into(),
+                source: "eicar-standard".into(),
             });
         }
+        db.rebuild_index();
         db
+    }
+
+    /// (Re)build the O(1) hash lookup index from `hash_rules`.
+    pub fn rebuild_index(&mut self) {
+        self.hash_index.clear();
+        for (i, r) in self.hash_rules.iter().enumerate() {
+            self.hash_index.insert(r.sha256_hex.clone(), i);
+        }
     }
 
     /// Parse a signature database file. Format (UTF-8, `#` comments):
@@ -168,6 +223,9 @@ impl SignatureDb {
                         severity: sev,
                         category: f[2].into(),
                         threat_name: f[3..].join(" "),
+                        class: DetectionClass::Malware,
+                        family: String::new(),
+                        source: "legacy-file".into(),
                     });
                 }
                 "pattern" => {
@@ -223,16 +281,28 @@ impl SignatureDb {
                         category: f[3].into(),
                         threat_name: f[4..f.len() - 1].join(" "),
                         pattern,
+                        class: DetectionClass::Malware,
+                        family: String::new(),
+                        source: "legacy-file".into(),
                     });
                 }
                 _ => fail(&mut errors, "unknown rule kind"),
             }
         }
+        db.rebuild_index();
         (db, errors)
     }
 
     pub fn match_hash(&self, sha256_hex: &str) -> Option<&HashRuleOwned> {
-        self.hash_rules.iter().find(|r| r.sha256_hex == sha256_hex)
+        if let Some(&i) = self.hash_index.get(sha256_hex) {
+            return self.hash_rules.get(i);
+        }
+        // Fallback for hand-constructed databases whose index was never
+        // built (struct-literal construction in tests/callers).
+        if self.hash_index.len() != self.hash_rules.len() {
+            return self.hash_rules.iter().find(|r| r.sha256_hex == sha256_hex);
+        }
+        None
     }
     pub fn match_pattern(&self, bytes: &[u8], today_unix_day: u64) -> Option<&PatternRuleOwned> {
         self.pattern_rules.iter().find(|r| {
