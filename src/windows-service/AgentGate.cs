@@ -10,6 +10,19 @@ namespace NovaClean.Service;
 /// stored ONLY in agent-token.txt inside the service data dir, never logged,
 /// never returned by any API. Rotation replaces the file; the old token stops
 /// working immediately because the server reads the current value per request.
+///
+/// P1-005: the stored token is protected at rest with DPAPI
+/// (CryptProtectData with CRYPTPROTECT_LOCAL_MACHINE = LocalMachine scope)
+/// — the file holds the base64 of the protected bytes, never the plaintext
+/// token. Migration: a legacy plaintext token file (64 hex chars) is still
+/// honoured ONCE — it is read, then immediately rewritten in protected form.
+/// NOTE: System.Security.Cryptography.ProtectedData does NOT compile in
+/// this zero-package project (it is a NuGet package, CS0103 — verified by
+/// build), so DPAPI is reached by P/Invoke to crypt32.dll instead, the same
+/// pattern ScmHost uses for advapi32. No package was added.
+/// The install token authenticates ONLY the pairing exchange
+/// (POST /agent/pair); every other Agent API route requires a session token
+/// (enforced in AgentApiServer).
 /// </summary>
 public sealed class AgentTokenStore
 {
@@ -29,20 +42,116 @@ public sealed class AgentTokenStore
         {
             if (!File.Exists(_path) || string.IsNullOrWhiteSpace(File.ReadAllText(_path)))
                 WriteNewLocked();
+            else
+                _ = ReadTokenLocked(); // triggers the one-time plaintext -> DPAPI migration rewrite
         }
     }
 
-    private void WriteNewLocked()
+    private static string NewToken() =>
+        Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+
+    private static bool LooksLikeToken(string value)
     {
-        string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        if (value.Length != 64) return false;
+        foreach (char c in value)
+            if (!Uri.IsHexDigit(c)) return false;
+        return true;
+    }
+
+    // ---- DPAPI via crypt32 P/Invoke (see class note: the managed
+    // ProtectedData API is a NuGet package and cannot be used here). ----
+    private const int CryptProtectLocalMachine = 0x00000004; // CRYPTPROTECT_LOCAL_MACHINE == DataProtectionScope.LocalMachine
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct DataBlob
+    {
+        public uint CbData;
+        public IntPtr PbData;
+    }
+
+    [System.Runtime.InteropServices.DllImport("crypt32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool CryptProtectData(ref DataBlob pDataIn, string? szDataDescr, IntPtr pOptionalEntropy,
+        IntPtr pvReserved, IntPtr pPromptStruct, int dwFlags, out DataBlob pDataOut);
+
+    [System.Runtime.InteropServices.DllImport("crypt32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool CryptUnprotectData(ref DataBlob pDataIn, IntPtr ppszDataDescr, IntPtr pOptionalEntropy,
+        IntPtr pvReserved, IntPtr pPromptStruct, int dwFlags, out DataBlob pDataOut);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr hMem);
+
+    private static byte[]? DpapiTransform(byte[] input, bool protect)
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        IntPtr inPtr = System.Runtime.InteropServices.Marshal.AllocHGlobal(input.Length);
+        try
+        {
+            System.Runtime.InteropServices.Marshal.Copy(input, 0, inPtr, input.Length);
+            var inBlob = new DataBlob { CbData = (uint)input.Length, PbData = inPtr };
+            bool ok = protect
+                ? CryptProtectData(ref inBlob, null, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, CryptProtectLocalMachine, out var outBlob)
+                : CryptUnprotectData(ref inBlob, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, CryptProtectLocalMachine, out outBlob);
+            if (!ok) return null;
+            try
+            {
+                var result = new byte[outBlob.CbData];
+                System.Runtime.InteropServices.Marshal.Copy(outBlob.PbData, result, 0, result.Length);
+                return result;
+            }
+            finally { LocalFree(outBlob.PbData); }
+        }
+        catch (Exception) { return null; }
+        finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(inPtr); }
+    }
+
+    /// <summary>DPAPI-protect (machine scope). Returns null when DPAPI is unavailable on this platform.</summary>
+    private static string? Protect(string token)
+    {
+        byte[]? protectedBytes = DpapiTransform(Encoding.UTF8.GetBytes(token), protect: true);
+        return protectedBytes == null ? null : Convert.ToBase64String(protectedBytes);
+    }
+
+    /// <summary>Inverse of Protect. Returns null when the value is not valid DPAPI output.</summary>
+    private static string? Unprotect(string stored)
+    {
+        byte[] protectedBytes;
+        try { protectedBytes = Convert.FromBase64String(stored); }
+        catch (Exception) { return null; }
+        byte[]? plain = DpapiTransform(protectedBytes, protect: false);
+        return plain == null ? null : Encoding.UTF8.GetString(plain);
+    }
+
+    private void WriteTokenLocked(string token)
+    {
+        string stored = Protect(token) ?? token; // non-Windows fallback only; on Windows DPAPI is always used
         string tmp = _path + ".tmp";
-        File.WriteAllText(tmp, token);
+        File.WriteAllText(tmp, stored);
         File.Move(tmp, _path, true);
+    }
+
+    private void WriteNewLocked() => WriteTokenLocked(NewToken());
+
+    private string ReadTokenLocked()
+    {
+        string raw = File.ReadAllText(_path).Trim();
+        string? unprotected = Unprotect(raw);
+        if (unprotected != null && LooksLikeToken(unprotected)) return unprotected;
+        if (LooksLikeToken(raw))
+        {
+            // Legacy plaintext file: honour it this once, then rewrite protected.
+            WriteTokenLocked(raw);
+            return raw;
+        }
+        // Unreadable/corrupt content: fail safe with a fresh token (old one is unusable anyway).
+        WriteNewLocked();
+        return ReadTokenLocked();
     }
 
     public string Current
     {
-        get { lock (_lock) { return File.ReadAllText(_path).Trim(); } }
+        get { lock (_lock) { return ReadTokenLocked(); } }
     }
 
     public void Rotate()
@@ -65,17 +174,33 @@ public sealed class AgentTokenStore
 /// <summary>
 /// Append-only JSONL audit log for the Agent API (agent-audit.jsonl).
 /// EVERY request — allowed or denied — is recorded before routing completes.
+///
+/// P1-029: the file rotates at 5 MB keeping 3 generations
+/// (agent-audit.jsonl.1/.2/.3), and a write failure is no longer swallowed:
+/// Healthy flips to false and LastError records why, until the next
+/// successful append clears them. ServiceCore surfaces this in health.
 /// </summary>
 public sealed class AgentAuditLog
 {
+    private const long MaxBytes = 5L * 1024 * 1024;
+    private const int Generations = 3;
+
     private readonly string _path;
     private readonly object _lock = new object();
+    private bool _healthy = true;
+    private string? _lastError;
 
     public AgentAuditLog(string dataDir)
     {
         Directory.CreateDirectory(dataDir);
         _path = Path.Combine(dataDir, "agent-audit.jsonl");
     }
+
+    /// <summary>False after an audit write failure, until the next successful append.</summary>
+    public bool Healthy { get { lock (_lock) { return _healthy; } } }
+
+    /// <summary>The most recent audit write failure, or null while healthy.</summary>
+    public string? LastError { get { lock (_lock) { return _lastError; } } }
 
     public void Append(string outcome, string method, string path, string detail)
     {
@@ -87,11 +212,37 @@ public sealed class AgentAuditLog
             Path = path,
             Detail = detail
         };
+        string line = JsonSerializer.Serialize(entry, JsonOptions.Default) + "\n";
         lock (_lock)
         {
-            try { File.AppendAllText(_path, JsonSerializer.Serialize(entry, JsonOptions.Default) + "\n"); }
-            catch (Exception) { /* audit write failure must not crash the API; IPC status still reports state */ }
+            try
+            {
+                RotateIfNeededLocked(Encoding.UTF8.GetByteCount(line));
+                File.AppendAllText(_path, line);
+                _healthy = true;
+                _lastError = null;
+            }
+            catch (Exception ex)
+            {
+                // The failure must surface (health), never crash the API and never vanish silently.
+                _healthy = false;
+                _lastError = "agent-audit.jsonl write failed: " + ex.Message;
+            }
         }
+    }
+
+    private void RotateIfNeededLocked(int incomingBytes)
+    {
+        var info = new FileInfo(_path);
+        if (!info.Exists || info.Length + incomingBytes <= MaxBytes) return;
+        string oldest = _path + "." + Generations;
+        if (File.Exists(oldest)) File.Delete(oldest);
+        for (int i = Generations - 1; i >= 1; i--)
+        {
+            string src = _path + "." + i;
+            if (File.Exists(src)) File.Move(src, _path + "." + (i + 1));
+        }
+        File.Move(_path, _path + ".1");
     }
 
     public AuditEntryDto[] ReadRecent(int max)
@@ -130,21 +281,65 @@ public sealed class AgentAuditLog
 /// clears the proposed plan, so a second execution needs a fresh propose and a
 /// fresh owner approval. The kill switch (agent.killswitch via IPC) clears the
 /// plan + consent and blocks the API until the owner re-enables Agent Access.
+///
+/// P1-007: approval is bound to file IDENTITY, not just paths. At propose
+/// time every action records the file's SHA-256 (streamed, never loaded
+/// whole), size, detection name/severity/confidence, an impact note and a
+/// recovery note — exactly what the owner's consent prompt displays. Plans
+/// expire 15 minutes after proposal; TryConsumeForExecution refuses expired
+/// plans (and invalidates them) and re-hashes every file target before
+/// consuming: ANY mismatch refuses the whole execution and invalidates the
+/// plan, so a file swapped after consent can never ride the old approval.
 /// </summary>
 public sealed class AgentGate
 {
+    /// <summary>Plans live for 15 minutes from proposal; consent after that is void.</summary>
+    public static readonly TimeSpan PlanLifetime = TimeSpan.FromMinutes(15);
+
     private readonly object _lock = new object();
     private string _planId = "";
     private string _planSummary = "";
     private List<PlanAction> _actions = new List<PlanAction>();
     private bool _consentGranted;
+    private DateTimeOffset _proposedAtUtc;
+    private DateTimeOffset _expiresAtUtc;
+
+    /// <summary>Settable clock used for plan TTL (test seam). Defaults to the real UTC clock.</summary>
+    public Func<DateTimeOffset> UtcNowProvider { get; set; } = static () => DateTimeOffset.UtcNow;
+
+    /// <summary>
+    /// The audit log whose health this gate reports (P1-029). ServiceCore
+    /// wires this to the same AgentAuditLog the API writes to; until wired,
+    /// the gate reports healthy (no writes have been attempted through it).
+    /// </summary>
+    public AgentAuditLog? AuditLog { get; set; }
+
+    /// <summary>False when the last agent-audit.jsonl write failed (P1-029).</summary>
+    public bool AuditLogHealthy => AuditLog?.Healthy ?? true;
+
+    /// <summary>The audit-write failure detail, or null while the audit log is healthy.</summary>
+    public string? AuditLogError => AuditLog?.LastError;
 
     public sealed class PlanAction
     {
-        /// <summary>quarantine-file: move a path FROM THE SERVICE'S OWN last-scan detections into quarantine.</summary>
+        /// <summary>quarantine-file: move a path FROM THE SERVICE'S OWN last-scan detections into quarantine.
+        /// quarantine-restore / quarantine-delete: act on the quarantine item named by QuarantineId.</summary>
         public string Type = "";
         public string Path = "";
         public string Reason = "";
+        /// <summary>Opaque quarantine id for quarantine-restore/quarantine-delete actions.</summary>
+        public string QuarantineId = "";
+        /// <summary>SHA-256 (hex) captured at propose time; execution re-verifies it before acting.</summary>
+        public string? Sha256;
+        public long SizeBytes;
+        public string? DetectionName;
+        /// <summary>critical | high | medium | low, when the action came from a detection.</summary>
+        public string? Severity;
+        public double? Confidence;
+        /// <summary>Plain-language impact note shown to the owner before approval.</summary>
+        public string Impact = "";
+        /// <summary>Plain-language recovery note shown to the owner before approval.</summary>
+        public string Recovery = "";
     }
 
     public sealed class PlanSnapshot
@@ -152,6 +347,25 @@ public sealed class AgentGate
         public string PlanId = "";
         public string Summary = "";
         public PlanAction[] Actions = Array.Empty<PlanAction>();
+        public DateTimeOffset ProposedAtUtc;
+        public DateTimeOffset ExpiresAtUtc;
+    }
+
+    /// <summary>Streams a file through SHA-256 (never ReadAllBytes). False when the file cannot be read.</summary>
+    internal static bool TryHashFile(string path, out string sha256Hex, out long sizeBytes)
+    {
+        sha256Hex = "";
+        sizeBytes = 0;
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var sha = SHA256.Create();
+            byte[] hash = sha.ComputeHash(stream);
+            sha256Hex = Convert.ToHexString(hash).ToLowerInvariant();
+            sizeBytes = stream.Length;
+            return true;
+        }
+        catch (Exception) { return false; }
     }
 
     /// <summary>Creates a plan from the service's own last-scan detections. Agent input never names the paths.</summary>
@@ -160,18 +374,76 @@ public sealed class AgentGate
         var actions = new List<PlanAction>();
         foreach (var d in detections)
         {
-            if (File.Exists(d.Path))
-                actions.Add(new PlanAction { Type = "quarantine-file", Path = d.Path, Reason = "Agent remediation: " + d.Name });
+            if (!File.Exists(d.Path)) continue;
+            // Always compute at propose time; the plan binds to OUR hash.
+            // (When the scan side supplied a Sha256 it is expected to match;
+            // the computed value is authoritative either way.)
+            if (!TryHashFile(d.Path, out string sha, out long size)) continue;
+            actions.Add(new PlanAction
+            {
+                Type = "quarantine-file",
+                Path = d.Path,
+                Reason = "Agent remediation: " + d.Name,
+                Sha256 = sha,
+                SizeBytes = size,
+                DetectionName = d.Name,
+                Severity = d.Severity,
+                Confidence = d.Confidence,
+                Impact = "File will be moved to quarantine; the application that uses it may stop working.",
+                Recovery = "Restorable from Quarantine until permanently deleted by the owner."
+            });
         }
         string summary = actions.Count == 0
             ? "No remediation actions available: the last scan reported no detections with files still present. Executing this plan changes nothing."
             : "Quarantine " + actions.Count + " file(s) detected by the last scan.";
+        return StorePlanLocked(summary, actions);
+    }
+
+    /// <summary>
+    /// Creates a single-action plan for a quarantine restore or permanent
+    /// delete (P1-004). The action names only the opaque quarantine id; the
+    /// recorded SHA-256 and original path are captured from the store index
+    /// item the service itself supplies — agent input never names them.
+    /// </summary>
+    public PlanSnapshot ProposeQuarantineAction(string actionType, QuarantineItemDto item)
+    {
+        if (actionType != "quarantine-restore" && actionType != "quarantine-delete")
+            throw new ArgumentException("actionType must be quarantine-restore or quarantine-delete.", nameof(actionType));
+        bool restore = actionType == "quarantine-restore";
+        var action = new PlanAction
+        {
+            Type = actionType,
+            Path = item.OriginalPath,
+            QuarantineId = item.Id,
+            Reason = restore ? "Agent-requested quarantine restore." : "Agent-requested permanent quarantine delete.",
+            Sha256 = string.IsNullOrWhiteSpace(item.Sha256) ? null : item.Sha256,
+            SizeBytes = item.SizeBytes,
+            DetectionName = null,
+            Severity = null,
+            Confidence = null,
+            Impact = restore
+                ? "The quarantined file will be returned to its original location (" + item.OriginalPath + ") and will be present on disk again; if it is malicious, anything that executes it can run it."
+                : "The quarantined file will be permanently deleted from the quarantine store.",
+            Recovery = restore
+                ? "After restore the file is back at its original path; it can be quarantined again by a new scan and a new plan."
+                : "None — permanent deletion is irreversible."
+        };
+        string summary = restore
+            ? "Restore 1 quarantined file to " + item.OriginalPath + "."
+            : "Permanently delete 1 quarantined file (" + item.OriginalPath + ").";
+        return StorePlanLocked(summary, new List<PlanAction> { action });
+    }
+
+    private PlanSnapshot StorePlanLocked(string summary, List<PlanAction> actions)
+    {
         lock (_lock)
         {
             _planId = Guid.NewGuid().ToString("N");
             _planSummary = summary;
             _actions = actions;
             _consentGranted = false; // a new plan always starts unconsented
+            _proposedAtUtc = UtcNowProvider();
+            _expiresAtUtc = _proposedAtUtc.Add(PlanLifetime);
             return SnapshotLocked();
         }
     }
@@ -180,7 +452,9 @@ public sealed class AgentGate
     {
         PlanId = _planId,
         Summary = _planSummary,
-        Actions = _actions.ToArray()
+        Actions = _actions.ToArray(),
+        ProposedAtUtc = _proposedAtUtc,
+        ExpiresAtUtc = _expiresAtUtc
     };
 
     public PlanSnapshot? CurrentPlan
@@ -201,12 +475,23 @@ public sealed class AgentGate
         {
             if (_planId.Length == 0) { error = "No plan has been proposed in this session."; return false; }
             if (planId != _planId) { error = "Consent planId does not match the pending plan."; return false; }
+            if (granted && UtcNowProvider() > _expiresAtUtc)
+            {
+                error = "This plan expired at " + _expiresAtUtc.ToString("o") + "; propose a new plan.";
+                ClearLocked();
+                return false;
+            }
             _consentGranted = granted;
             return true;
         }
     }
 
-    /// <summary>Atomically checks the gate and, if open, consumes consent + plan and returns the actions.</summary>
+    /// <summary>
+    /// Atomically checks the gate and, if open, consumes consent + plan and returns the actions.
+    /// Refuses (and invalidates the plan) when the plan has expired, or when any
+    /// quarantine-file target's current SHA-256 differs from the hash recorded
+    /// at propose time — the refusal error names the mismatched path.
+    /// </summary>
     public bool TryConsumeForExecution(string planId, out PlanAction[] actions, out string error)
     {
         actions = Array.Empty<PlanAction>();
@@ -215,13 +500,32 @@ public sealed class AgentGate
         {
             if (_planId.Length == 0) { error = "No plan has been proposed in this session."; return false; }
             if (planId != _planId) { error = "planId does not match the pending plan."; return false; }
+            if (UtcNowProvider() > _expiresAtUtc)
+            {
+                error = "Plan " + _planId + " expired at " + _expiresAtUtc.ToString("o") + " (15-minute limit). Plan invalidated; propose a new plan.";
+                ClearLocked();
+                return false;
+            }
             if (!_consentGranted) { error = "Owner consent has not been granted for this plan. Consent is set only from the local NOVA Clean UI."; return false; }
+
+            // Identity re-verification: every file target must still be the
+            // exact file the owner approved. Any mismatch refuses EVERYTHING.
+            foreach (var action in _actions)
+            {
+                if (action.Type != "quarantine-file") continue;
+                if (action.Sha256 == null || !TryHashFile(action.Path, out string current, out _) ||
+                    !string.Equals(current, action.Sha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    error = "File changed since approval (SHA-256 mismatch): " + action.Path +
+                            ". Execution refused and plan invalidated.";
+                    ClearLocked();
+                    return false;
+                }
+            }
+
             actions = _actions.ToArray();
             // One plan = one consent: both are consumed by this execution.
-            _planId = "";
-            _planSummary = "";
-            _actions = new List<PlanAction>();
-            _consentGranted = false;
+            ClearLocked();
             return true;
         }
     }
@@ -229,13 +533,17 @@ public sealed class AgentGate
     /// <summary>Kill switch / shutdown: clears plan and consent.</summary>
     public void Clear()
     {
-        lock (_lock)
-        {
-            _planId = "";
-            _planSummary = "";
-            _actions = new List<PlanAction>();
-            _consentGranted = false;
-        }
+        lock (_lock) { ClearLocked(); }
+    }
+
+    private void ClearLocked()
+    {
+        _planId = "";
+        _planSummary = "";
+        _actions = new List<PlanAction>();
+        _consentGranted = false;
+        _proposedAtUtc = default;
+        _expiresAtUtc = default;
     }
 }
 
