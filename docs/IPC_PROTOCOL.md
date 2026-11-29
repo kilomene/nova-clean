@@ -63,6 +63,9 @@ Error codes: `unknown_command`, `invalid_request`, `message_too_large`,
 | `settings.get` | — | `SettingsDto` | |
 | `settings.set` | `{settings: {key: value}}` | `SettingsDto` | Allow-listed keys only (below); any unknown key or wrong type rejects the whole request. |
 | `events.list` | `{sinceSequence?: long, type?: string}` | `{events: EventDto[], latestSequence}` | Max 100 events per call. Types: `monitor`, `detection`, `scan`, `settings`, `service`, `update`, `guard`. |
+| `protection.incidents` | — | `ProtectionIncidentsResult` | Phase 4: recent ransomware-guard incident records (newest first, max 50): score, signals, affected files, containment actions with outcomes, attribution, recovery guidance. Read-only tier. |
+| `usb.list` | — | `UsbListResult` | Phase 4: currently connected ready removable volumes (root, label, format, capacity) plus recent arrival records (autorun verdict, scan outcome). Read-only tier. |
+| `usb.immunize` | `{root: string}` | `UsbImmunizeResult` | Phase 4: creates an `autorun.inf` **directory** at the root of a ready removable volume (classic-autorun immunization). **Privileged tier.** Refuses — and deletes nothing — when an `autorun.inf` file already exists; rejects non-removable roots. |
 | `updates.check` | — | `UpdatesCheckResult` | Honest stub: reports `not-configured` when no signed update source exists (the default). Signed-manifest verification lives in the Rust updater; the service never downloads or applies updates. |
 | `agent.status` | — | `AgentStatusResult` | Phase 9: Agent Access enabled/listener/gate state. Read-only. |
 | `agent.consent` | `{granted: bool, planId: string}` | `AgentStatusResult` | **Owner-only approval action.** Sets/revokes consent for exactly one proposed plan. |
@@ -85,6 +88,9 @@ Error codes: `unknown_command`, `invalid_request`, `message_too_large`,
 | `agentTunnelHostname` | string | Public tunnel hostname (default `win-agt.novamail.store`). Plain hostname only — scheme/path rejected. DNS is an install-time owner action; the app never creates it. |
 | `fullScanIncludeRemovable` | bool | Phase 3: Full Scan also covers ready removable volumes (default **false**). The choice and its effect are always visible in the coverage report. |
 | `scanLowPriority` | bool | Phase 3: run scans on a below-normal-priority thread (low-priority background mode; default **false**). |
+| `usbScanOnConnect` | bool | Phase 4: scan a removable volume's root when it is connected (default **true**). |
+| `ransomwareGuardEnabled` | bool | Phase 4: multi-signal ransomware scoring + containment (default **true**). |
+| `processWatchEnabled` | bool | Phase 4: process-start observation layer (default **true**). |
 
 ### scan.status coverage report (Phase 3)
 
@@ -147,14 +153,27 @@ complete. See `docs/FULL_SCAN.md` for the full semantics.
 
 ## Health result — monitor/guards fields
 
-`health.monitor`: `{running, mode: "user-mode-filesystem-watcher",
-watchedFolders[], droppedEventCount}` — the mode string is deliberate:
-monitoring is user-mode FileSystemWatcher observation, **not** kernel/minifilter
-interception (see `docs/REALTIME_MONITORING.md`).
+`health.monitor`: `{running, mode: "user-mode-layered",
+watchedFolders[], droppedEventCount, overflowEventCount,
+reconciledEventCount, lastReconciliationUtc, processWatchRunning,
+removableMediaRunning}` — the mode string is deliberate: monitoring is
+layered user-mode observation (watchers + process observation +
+persistence watch + reconciliation sweeps), **not** kernel/minifilter
+interception (see `docs/REALTIME_PROTECTION.md`). Phase 4 added the
+overflow/recovered-late accounting and the layer-running flags.
 
 `health.guards`: `{ransomwareGuardRunning, ransomwareGuardMode:
-"user-mode-behavioural", ransomwareGuardNote}` — the guard observes rename/write
-bursts and reports them; it cannot block writes.
+"user-mode-behavioural-multisignal", ransomwareGuardNote, currentScore,
+alertThreshold, incidentThreshold, incidentCount, lastIncidentUtc}` —
+the guard scores multiple behavioural signals; containment (score ≥ 70
+with ≥ 2 distinct signals) quarantines affected files and may suspend
+one attributed process. It cannot block writes before they happen.
+
+`health.selfProtection`: `{status, baselineCreatedUtc, lastVerifiedUtc,
+protectedFileCount, tamperedFiles[]}` — Phase 4 integrity verification
+of the product's own binaries and definitions package against the
+HMAC-protected baseline (statuses: ok / baseline-created /
+tamper-detected / unavailable / not-run).
 
 ## Scan behaviour when the engine is absent
 
