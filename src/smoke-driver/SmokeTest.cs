@@ -1617,6 +1617,11 @@ public static class SmokeTest
     ///      state "failed", detail naming the SHA-256 mismatch.
     ///   Everything is restored afterwards: genuine bytes back (hash
     ///   re-verified), fixture config removed, both settings off.
+    ///   v0.9.1: a PRE-EXISTING config.yml (the installer's staged
+    ///   fixture) is preserved byte for byte and restored in the
+    ///   finally — this section borrows the config path, it does not
+    ///   own it; deleting it destroyed the installer-law fixture the
+    ///   Phase 7 vocabulary proof depends on.
     /// </summary>
     private static async Task RunPhase6Tunnel(SmokeResult result, NovaCleanIpcClient client)
     {
@@ -1650,6 +1655,7 @@ public static class SmokeTest
         }
 
         bool settingsTouched = false;
+        byte[]? priorConfig = File.Exists(configPath) ? File.ReadAllBytes(configPath) : null;
         try
         {
             Directory.CreateDirectory(tunnelDir);
@@ -1724,7 +1730,10 @@ public static class SmokeTest
         {
             // Restore EVERYTHING, whatever happened above: tunnel +
             // access off, genuine bytes back (hash re-verified against
-            // the manifest), fixture config + credentials removed.
+            // the manifest), fixture credentials removed, and the
+            // config path restored to whatever was there before this
+            // section borrowed it (v0.9.1: the installer's fixture
+            // config must survive for the Phase 7 proof).
             try
             {
                 if (settingsTouched)
@@ -1741,7 +1750,12 @@ public static class SmokeTest
                     result.Errors.Add("phase6: WARNING — cloudflared restore hash mismatch (" + restored + ")");
             }
             catch (Exception ex) { result.Errors.Add("phase6: cloudflared restore failed: " + ex.Message); }
-            try { File.Delete(configPath); } catch (Exception) { }
+            try
+            {
+                if (priorConfig != null) File.WriteAllBytes(configPath, priorConfig);
+                else File.Delete(configPath);
+            }
+            catch (Exception) { }
             try { File.Delete(credsPath); } catch (Exception) { }
         }
     }
