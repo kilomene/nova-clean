@@ -254,6 +254,15 @@ public static class SmokeTest
         WriteResult(outPath, result);
         result.Errors.Clear();
 
+        // v0.9.1 gate support: --agent-session-only re-runs ONLY the
+        // Phase 7 scripted agent session (no window, no screenshots) so
+        // the release gate can re-prove the listener + session in the
+        // owner-install context (data directories owned by the
+        // interactive admin user) after a service restart, without
+        // repeating the whole UI smoke flow.
+        if (args.Contains("--agent-session-only"))
+            return await RunAgentSessionOnlyAsync(result, outPath, client);
+
         try
         {
             // ---- 1. IPC liveness (the v0.1.1 pipe-ACL fault dies here) ----
@@ -880,6 +889,55 @@ public static class SmokeTest
     ///   Everything is restored: update source cleared, tunnel off,
     ///   Agent Access off, any started scan cancelled.
     /// </summary>
+    /// <summary>
+    /// v0.9.1 (test-only, like everything in this driver): run ONLY the
+    /// Phase 7 scripted agent session against the already-running
+    /// installed service and write the same SmokeResult JSON shape. Used
+    /// by the release gate's owner-install reproduction (SMOKE 5.5/6):
+    /// after the installed data directories' ownership is moved to the
+    /// interactive admin user and the service is restarted, this proves
+    /// DataDirSecure held (health does not report degraded), the Agent
+    /// API listener started, and the Phase 7 session passes in that
+    /// context — the exact conditions that failed on the owner's PC at
+    /// v0.9.0, where the listener never started and Agent Access never
+    /// worked.
+    /// </summary>
+    private static async Task<int> RunAgentSessionOnlyAsync(SmokeResult result, string outPath, NovaCleanIpcClient client)
+    {
+        try
+        {
+            var health = await client.HealthAsync();
+            result.ServiceConnected = true;
+            result.HealthServiceState = health.ServiceState;
+            result.HealthEngineAvailable = health.EngineAvailable;
+            result.DefinitionsVersion = health.DefinitionsVersion;
+            result.DefinitionsStatus = health.DefinitionsStatus;
+            result.DefinitionRuleCount = health.DefinitionRuleCount;
+            Progress("agent-session-only: health ok, state=" + health.ServiceState);
+        }
+        catch (Exception ex)
+        {
+            result.Errors.Add("agent-session-only: health via IPC failed: " + ex.GetType().Name + ": " + ex.Message);
+        }
+        if (result.ServiceConnected)
+        {
+            try { await RunPhase7(result, client); }
+            catch (Exception ex) { result.Errors.Add("phase7 section failed: " + ex.GetType().Name + ": " + ex.Message); }
+            Progress("agent-session-only: session=" + result.P7AgentSessionOk +
+                " unapprovedRefused=" + result.P7UnapprovedRefused +
+                " outOfSetRefused=" + result.P7OutOfSetRefused +
+                " audit=" + result.P7AuditComplete +
+                " tunnelVocab=" + result.P7TunnelVocabularyOk);
+        }
+        result.Passed = result.ServiceConnected && result.Phase7Performed &&
+            result.P7AgentSessionOk && result.P7UnapprovedRefused && result.P7OutOfSetRefused &&
+            result.P7AuditComplete && result.P7UpdateTamperedRejected && result.P7UpdateDowngradeRejected &&
+            result.P7UpdateServerDownOk && result.P7TunnelVocabularyOk && result.Errors.Count == 0;
+        WriteResult(outPath, result);
+        Progress("agent-session-only done: passed=" + result.Passed);
+        return result.Passed ? 0 : 1;
+    }
+
     private static async Task RunPhase7(SmokeResult result, NovaCleanIpcClient client)
     {
         result.Phase7Performed = true;
