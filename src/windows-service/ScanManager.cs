@@ -187,8 +187,12 @@ public sealed class ScanManager
                         // not added to FilesScanned.
                         filesPartiallyScanned++;
                     }
-                    else if (verdict.Verdict == "malicious" || verdict.Verdict == "suspicious")
+                    else if (verdict.Verdict == "malicious" || verdict.Verdict == "suspicious" || verdict.Verdict == "pua")
                     {
+                        // Phase 2 §5: confirmed malware, potentially
+                        // unwanted and suspicious/heuristic results are
+                        // detections and stay classified separately — a
+                        // PUA is never reported as malware.
                         var d = new DetectionDto
                         {
                             Name = verdict.Name.Length > 0 ? verdict.Name : "Unnamed detection",
@@ -199,7 +203,14 @@ public sealed class ScanManager
                             // Hash the detected file at detection time
                             // (streaming — never a whole-file load).
                             Sha256 = TryHashFile(file),
-                            Confidence = verdict.Score
+                            // Phase 2 confidence (0..1) when the engine
+                            // reports it; the legacy heuristic score is the
+                            // fallback for older engines.
+                            Confidence = verdict.Confidence ?? verdict.Score,
+                            Classification = verdict.Classification.Length > 0 ? verdict.Classification
+                                : verdict.Verdict == "malicious" ? "malware"
+                                : verdict.Verdict == "pua" ? "pua"
+                                : "suspicious"
                         };
                         detections.Add(d);
                         _log.Append("detection", d.Name + " detected.", file);
