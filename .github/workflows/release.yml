@@ -1123,6 +1123,13 @@ jobs:
               "Scratch uninstall completed: service deregistered."
             }
           }
+          # Exit-code hygiene: sc.exe stop on an already-stopped broken
+          # service returns 1062, and a pwsh step exits with the last
+          # native command's code — the first cleanup-safe attempt
+          # passed every assert above and still "failed" the step on
+          # exactly that. The verdict of this step is the asserts, not
+          # sc.exe's opinion of a courtesy stop.
+          $global:LASTEXITCODE = 0
 
       - name: "Runner hygiene fallback (always, NON-gating): remove anything the gate left behind"
         if: always()
