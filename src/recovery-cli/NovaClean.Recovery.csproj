@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>NovaClean.Recovery</AssemblyName>
+    <RootNamespace>NovaClean.Recovery</RootNamespace>
+    <Version>0.6.0</Version>
+    <!-- The recovery environment must run from trusted media WITHOUT an
+         installed runtime dependency chain: self-contained single file. -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Shared JSON options + DTO vocabulary (serialization only). -->
+    <ProjectReference Include="..\ipc\NovaClean.Ipc.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The offline persistence stack is shared with the Windows service:
+         ONE implementation of the hive reader, the classification model,
+         the offline collector and the target-local quarantine store, so
+         the recovery environment and the installed product can never
+         disagree about what they found. -->
+    <Compile Include="..\windows-service\RegistryHive.cs" Link="Shared\RegistryHive.cs" />
+    <Compile Include="..\windows-service\PersistenceModel.cs" Link="Shared\PersistenceModel.cs" />
+    <Compile Include="..\windows-service\OfflinePersistence.cs" Link="Shared\OfflinePersistence.cs" />
+    <Compile Include="..\windows-service\OfflineRemediation.cs" Link="Shared\OfflineRemediation.cs" />
+  </ItemGroup>
+
+</Project>
