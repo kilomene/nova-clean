@@ -4,13 +4,17 @@
 use crate::{
     archive::{self, ArchiveLimits, EntryStatus},
     hash, heuristics, pe,
-    signatures::{Severity, SignatureDb},
+    signatures::{DetectionClass, Severity, SignatureDb},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
     Clean,
     ConfirmedMalware,
+    /// A signature rule classified the file as potentially unwanted
+    /// software (Phase 2 §5): a real detection, reported separately from
+    /// confirmed malware — never merged into it, never counted clean.
+    PotentiallyUnwanted,
     HighSuspicion,
     MediumSuspicion,
     LowAnomaly,
@@ -44,6 +48,30 @@ pub struct ScanResult {
     pub heuristic: heuristics::HeuristicReport,
     pub is_pe: bool,
     pub archive: Option<ArchiveScanSummary>,
+    /// Detection confidence, 0–100 percent (Phase 2 §3): exact hash match
+    /// = 100, validated byte-pattern match = 95, heuristic = the score
+    /// itself (capped at 100). 0 when there is no detection.
+    pub confidence: u8,
+    /// Detection family from the matched rule's metadata, when a rule hit.
+    pub family: Option<String>,
+    /// Provenance of the matched rule (e.g. "novaclean-seed"), when a rule hit.
+    pub rule_source: Option<String>,
+}
+
+impl ScanResult {
+    /// The Phase 2 §5 classification of this result, kept distinct in
+    /// reporting: confirmed malware / potentially unwanted / suspicious
+    /// (heuristic) / clean / partially scanned / unknown.
+    pub fn classification(&self) -> &'static str {
+        match self.verdict {
+            Verdict::ConfirmedMalware => "malware",
+            Verdict::PotentiallyUnwanted => "pua",
+            Verdict::HighSuspicion | Verdict::MediumSuspicion | Verdict::LowAnomaly => "suspicious",
+            Verdict::Clean => "clean",
+            Verdict::Partial => "partial",
+            Verdict::Unknown => "unknown",
+        }
+    }
 }
 
 fn verdict_from_score(score: u32) -> Verdict {
@@ -108,25 +136,37 @@ fn scan_inner(
     // which would otherwise mask the attribution).
     let hash_match = db.match_hash(&digest).map(|rule| ScanResult {
         sha256: digest.clone(),
-        verdict: Verdict::ConfirmedMalware,
+        verdict: match rule.class {
+            DetectionClass::Malware => Verdict::ConfirmedMalware,
+            DetectionClass::PotentiallyUnwanted => Verdict::PotentiallyUnwanted,
+        },
         threat_name: Some(rule.threat_name.clone()),
         detection_method: Some("sha256-hash".into()),
         severity: Some(rule.severity.clone()),
         heuristic: heuristic.clone(),
         is_pe,
         archive: None,
+        confidence: 100,
+        family: Some(rule.family.clone()),
+        rule_source: Some(rule.source.clone()),
     });
     let pattern_match = db
         .match_pattern(bytes, today_unix_day)
         .map(|rule| ScanResult {
             sha256: digest.clone(),
-            verdict: Verdict::ConfirmedMalware,
+            verdict: match rule.class {
+                DetectionClass::Malware => Verdict::ConfirmedMalware,
+                DetectionClass::PotentiallyUnwanted => Verdict::PotentiallyUnwanted,
+            },
             threat_name: Some(rule.threat_name.clone()),
             detection_method: Some(format!("byte-pattern:{}", rule.id)),
             severity: Some(rule.severity.clone()),
             heuristic: heuristic.clone(),
             is_pe,
             archive: None,
+            confidence: 95,
+            family: Some(rule.family.clone()),
+            rule_source: Some(rule.source.clone()),
         });
 
     // Archive layer: extract under limits and scan contents recursively.
@@ -161,7 +201,9 @@ fn scan_inner(
                             // the outer archive is therefore partial too.
                             inner_partial = true;
                         }
-                        if inner.verdict == Verdict::ConfirmedMalware {
+                        if inner.verdict == Verdict::ConfirmedMalware
+                            || inner.verdict == Verdict::PotentiallyUnwanted
+                        {
                             summary.inner_detections.push((
                                 entry.path.clone(),
                                 inner.threat_name.clone().unwrap_or_default(),
@@ -174,6 +216,10 @@ fn scan_inner(
                     _ => summary.entries_unscanned += 1,
                 }
             }
+            // Entries past the extraction cap were never enumerated; they
+            // are unscanned by definition (Phase 2 §4) and must keep this
+            // archive out of a clean verdict.
+            summary.entries_unscanned += rep.entries_not_enumerated;
             if let Some(mut w) = worst {
                 w.sha256 = digest;
                 w.archive = Some(summary);
@@ -240,9 +286,12 @@ fn scan_inner(
         threat_name: None,
         detection_method,
         severity: None,
-        heuristic,
+        heuristic: heuristic.clone(),
         is_pe,
         archive: archive_summary,
+        confidence: heuristic.score.min(100) as u8,
+        family: None,
+        rule_source: None,
     }
 }
 
