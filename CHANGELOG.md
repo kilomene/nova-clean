@@ -2,6 +2,65 @@
 
 All notable changes to NOVA Clean are documented here.
 
+## [0.9.0] — Phase 8 — final integration & release qualification
+
+- **Qualification verdict: ALPHA.** The Phase 8 qualification report
+  (specs folder) is the program's final record. The version is 0.9.0,
+  not 1.0.0: the installer and executables are unsigned (pipeline
+  wired, certificate is the owner's purchase decision), definitions
+  remain the signed seed with no real-world corpus, and no independent
+  validation exists. No claim of beating commercial antivirus products
+  is made.
+- **Integration verification.** Every spec component traced to the
+  installed product and gate-exercised against it. Engine-library-only
+  modules (disinfect, behaviour reference, agent_proto, the Rust
+  quarantine store, batch-scan orchestration, the program-update apply
+  path) are confirmed NOT part of the product; `docs/ARCHITECTURE.md`
+  and `docs/DETECTION_ENGINE.md` were corrected where Phase 5's
+  remediation wiring had left them stale.
+- **Phase 8 security gate section** (against the installed product,
+  under the offline egress block): unknown IPC command refused
+  (`unknown_command`); pairing token refused as a session bearer
+  (401) while a real session answered 200; after token rotation the
+  stolen session and the old pairing token were refused (401); a
+  consented plan executed exactly once — fabricated id and replay
+  refused (403); a byte-tampered quarantine object refused restore
+  with an integrity error and was kept; the service was killed
+  ungracefully and the SCM failure actions restarted it, with the
+  file planted during the downtime quarantined by reconciliation.
+  New unit tests (`Phase8SecurityTests`) cover the theft/rotation
+  scenarios at store level.
+- **Detection evaluation, measured fresh:** seed definitions detected
+  8/8 synthetic malware fixtures and 2/2 PUA fixtures; 603-file clean
+  corpus produced 0 confirmed/PUA false positives (1 heuristic flag);
+  archive bombs and malformed archives verdict Partial, never clean;
+  serve-path throughput ≈ 7,958 files/s on the build VM.
+- **Reporting processes documented** (`docs/REPORTING.md`, shipped in
+  the offline documentation set): false-positive reporting (hash-first,
+  privacy-preserving) and vulnerability reporting (via `SECURITY.md`).
+
+## [0.8.0] — Phase 7 — online agent & threat intelligence
+
+- **Online definitions channel:** one owner-configured source URL
+  (HTTPS; loopback HTTP for test mocks only), downloads verified
+  through the identical signed-package engine path — Ed25519
+  signature, content hash, monotonic counter, atomic activation.
+  Expired packages are now refused at activation. Transport fails
+  closed (no redirects, 30 s timeout, 16 MiB streaming cap); an
+  unreachable source reports `update-server-unavailable` and changes
+  nothing. Manual staged packages keep precedence.
+- **Every remote operation is a record:** operation id, session
+  fingerprint identity (never the token), and permission level on
+  every audit entry.
+- **Agent workflow completed:** validated scan start, persistence
+  investigation, full engine remediation plans for a named detection,
+  and a report assembled only from live service state. Execution
+  still requires per-plan owner consent from the local UI.
+- **Tunnel state vocabulary:** disabled / not-configured /
+  process-running / connected / failed — "connected" only on a
+  registered tunnel connection. No live tunnel is proven by the
+  release (install-time owner actions remain).
+
 ## [0.7.0] — Phase 6 — complete offline installer & release engineering
 
 - **Complete offline bundle.** The installer contains everything with
