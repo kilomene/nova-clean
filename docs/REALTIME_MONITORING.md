@@ -45,7 +45,26 @@ string, health field, and document that describes it uses the words
   `detection` event. If the engine is **not** installed, monitoring is
   observation + logging only — and says so.
 
-## Ransomware guard (user-mode behavioural)
+## Phase 4: layered monitoring
+
+Phase 4 extended this watcher layer into the layered architecture in
+`docs/REALTIME_PROTECTION.md`: machine-wide watched locations (both
+Program Files trees, the common Startup folder), a process-start
+observation layer, a report-only registry persistence watch, periodic
+reconciliation sweeps (every 5 minutes, not only on overflow/start),
+and persisted overflow/recovered-late counters in health. The watcher
+remains one layer of several — still user-mode, still reactive.
+
+## Ransomware guard (user-mode behavioural) — Phase 4 multi-signal
+
+The original single rename-burst heuristic was replaced in Phase 4 by
+multi-signal scoring (rename/write bursts, extension churn, sampled
+high-entropy writes, ransom-note artefacts, backup-file deletion,
+shadow-copy sabotage tools) with an alert threshold and a containment
+threshold that requires at least two distinct signals — see
+`docs/REALTIME_PROTECTION.md` for the full scoring table. Containment
+quarantines affected files (never deletes) and may suspend one
+attributed process. The legacy description below is kept for history:
 
 Inside the same monitor, a rename-burst heuristic (20+ renames within 10 s in
 watched folders) raises a `guard` event. This guard **observes and reports
