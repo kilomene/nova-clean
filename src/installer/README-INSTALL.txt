@@ -15,7 +15,7 @@ What gets installed
 - service\engine\        — the Rust detection engine binary
 - recovery\              — the offline recovery tool + its component
                            manifest (verified before it runs)
-- cloudflared\           — the Cloudflare Tunnel client (OPTIONAL
+- service\cloudflared\   — the Cloudflare Tunnel client (OPTIONAL
                            installer component, on by default; only the
                            Agent Access tunnel uses it — see below)
 - docs\                  — the offline documentation set, the dependency
@@ -83,7 +83,7 @@ Turning it on makes the service supervise a cloudflared process that
 forwards that hostname to the localhost Agent API. cloudflared itself
 ships with this installer (optional component, on by default): the
 official Cloudflare binary, pinned by SHA-256 at build time, installed
-in the app folder's cloudflared\ subfolder with a verification
+in the service folder's cloudflared\ subfolder with a verification
 manifest. Before EVERY launch the service checks the binary's hash
 against that manifest and its Cloudflare Authenticode signature — a
 tampered copy is refused, and the app says so. Setup is a one-time
