@@ -30,6 +30,22 @@
           <TextBlock Text="{Binding GuardDetail}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,8,0,0"/>
         </StackPanel>
       </Border>
+
+      <Border Style="{StaticResource Nova.Card}" Margin="0,16,0,0">
+        <StackPanel>
+          <TextBlock Text="Process inspection" Style="{StaticResource Nova.Text.Heading}"/>
+          <TextBlock Text="{Binding ProcessInspectionLabel}" Style="{StaticResource Nova.Text.Caption}" Margin="0,4,0,0"/>
+          <TextBlock Text="{Binding ProcessInspectionSummary}" Style="{StaticResource Nova.Text.BodySecondary}" Margin="0,8,0,0"/>
+          <ItemsControl ItemsSource="{Binding ProcessRows}" Margin="0,8,0,0">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding}" Style="{StaticResource Nova.Text.Mono}" Margin="0,0,0,4"/>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <Button Content="Inspect running processes" Style="{StaticResource Nova.Button.Secondary}" Command="{Binding InspectProcessesCommand}" HorizontalAlignment="Left" Margin="0,10,0,0"/>
+        </StackPanel>
+      </Border>
       <Button Content="Refresh" Style="{StaticResource Nova.Button.Secondary}" Command="{Binding RefreshCommand}" HorizontalAlignment="Left" Margin="0,16,0,0"/>
       <TextBlock Text="{Binding StatusMessage}" Style="{StaticResource Nova.Text.Caption}" Margin="0,12,0,0"/>
     </StackPanel>
