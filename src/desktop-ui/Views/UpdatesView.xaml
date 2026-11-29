@@ -27,21 +27,26 @@
                 <TextBlock Text="Service: " Style="{StaticResource Nova.Text.BodySecondary}"/>
                 <TextBlock Text="{Binding ServiceVersion}" Style="{StaticResource Nova.Text.BodySecondary}"/>
               </StackPanel>
-              <!-- A Grid, not a horizontal StackPanel: a StackPanel measures
-                   children at infinite width, so the long wrapping value
-                   overflowed the view (1666px vs 792px) and failed the
-                   v0.7.0 gate's layout assertion. The * column bounds the
-                   value so it wraps inside the card. -->
-              <Grid Margin="0,4,0,0">
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="Auto"/>
-                  <ColumnDefinition Width="*"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="Online intelligence: " Style="{StaticResource Nova.Text.BodySecondary}"/>
-                <TextBlock Grid.Column="1" Text="{Binding OnlineIntelligence}" Style="{StaticResource Nova.Text.BodySecondary}" TextWrapping="Wrap"/>
-              </Grid>
             </StackPanel>
           </StackPanel>
+          <!-- Online intelligence is a full-width row under the header, NOT
+               a fourth label/value row inside it: the header is a horizontal
+               StackPanel, which measures its children at infinite width, so
+               this sentence-length wrapping value measured 1666px wide
+               against a 792px view and failed the gate's layout assertion
+               twice (v0.7.0 attempts 2 and 4) — a Grid inside that panel
+               could not bound it either, because the panel hands the Grid
+               infinite width too. Here the card's vertical StackPanel is
+               width-bounded, so the Grid's * column bounds the value and
+               it wraps inside the card. -->
+          <Grid Margin="0,10,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="Online intelligence: " Style="{StaticResource Nova.Text.BodySecondary}"/>
+            <TextBlock Grid.Column="1" Text="{Binding OnlineIntelligence}" Style="{StaticResource Nova.Text.BodySecondary}" TextWrapping="Wrap"/>
+          </Grid>
           <Border Style="{StaticResource Nova.Divider}"/>
           <TextBlock Text="{Binding CheckResult}" Style="{StaticResource Nova.Text.Body}"/>
           <TextBlock Text="A check verifies a definitions package staged locally by an administrator — Ed25519 signature, content hash and monotonic-counter rollback rules, all enforced by the engine — and activates it atomically, keeping the previous package for rollback. This build has no online update source, so with nothing staged the honest result of a check is 'not-configured'. Nothing is downloaded, at install time or here." Style="{StaticResource Nova.Text.Caption}" Margin="0,8,0,0"/>
