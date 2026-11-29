@@ -27,6 +27,33 @@ fn load_db(args: &[String]) -> SignatureDb {
     if let Some(pos) = args.iter().position(|a| a == "--db") {
         if let Some(file) = args.get(pos + 1) {
             if let Ok(text) = std::fs::read_to_string(file) {
+                // A signed Phase 2 definition package is verified against
+                // the compiled-in release public key; an operator tool must
+                // NOT silently scan with a database that failed
+                // verification, so a bad package is a hard error here.
+                if text.starts_with("novaclean-defs") {
+                    match novaclean_engine::defdb::parse_and_verify(
+                        &text,
+                        &novaclean_engine::defdb::defs_public_key(),
+                        today_unix_day(),
+                    ) {
+                        Ok(loaded) => {
+                            eprintln!(
+                                "sigdb: verified definitions {} (counter {}, {} hash + {} pattern rules{})",
+                                loaded.meta.version,
+                                loaded.meta.counter,
+                                loaded.db.hash_rules.len(),
+                                loaded.db.pattern_rules.len(),
+                                if loaded.expired { ", EXPIRED" } else { "" }
+                            );
+                            return loaded.db;
+                        }
+                        Err(e) => {
+                            eprintln!("sigdb: definition package FAILED verification: {e}");
+                            std::process::exit(2);
+                        }
+                    }
+                }
                 let (db, errors) = SignatureDb::load(&text);
                 for e in &errors {
                     eprintln!("sigdb: {e}");
