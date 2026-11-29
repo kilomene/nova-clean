@@ -764,8 +764,11 @@ jobs:
           # as the SYSTEM SID (an ACE the policy already allows).
           # This section reproduces the owner-install context on the
           # installed product: stop the service, move ownership of the
-          # whole data tree to THIS interactive admin user, start the
-          # service again, and prove DataDirSecure holds (no ACL policy
+          # whole data tree to THIS interactive admin user, stamp the
+          # logs DACL into the materialized shape the owner's verifier
+          # rejected (see the stamp below for why takeown alone is not
+          # a reproduction), start the service again, and prove
+          # DataDirSecure holds (no ACL policy
           # failure in the new startup log entries, health not degraded),
           # the Agent API listener starts, and the Phase 7 scripted
           # agent session passes in that context (re-run through the
@@ -785,6 +788,35 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "takeown of the data tree failed (exit $LASTEXITCODE)" }
           "logs directory owner is now: $((Get-Acl (Join-Path $dataDir 'logs')).Owner)"
           "data root owner is now: $((Get-Acl $dataDir).Owner)"
+          # Stamp the logs DACL into the exact materialized shape the
+          # owner's service read back (his startup log names the ACE):
+          # the CREATOR OWNER entry present as the CURRENT OWNER's own
+          # SID with FullControl, alongside SYSTEM and Administrators
+          # FullControl and the Authenticated Users folder-level
+          # write-only ACE, inheritance disabled. Takeown ALONE was
+          # proven not to reproduce the bug (fail-first run 46271360963
+          # passed this section): the already-applied policy DACL still
+          # carried the literal CREATOR OWNER ACE and verified without
+          # re-application, so nothing materialized. On the owner's PC
+          # the logs DACL itself carried the materialized form, so the
+          # gate now puts the installed logs directory into precisely
+          # that state before restarting the service.
+          $logsDir = Join-Path $dataDir "logs"
+          $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+          $sec = New-Object System.Security.AccessControl.DirectorySecurity
+          $sec.SetAccessRuleProtection($true, $false)
+          $sec.SetOwner($me)
+          $fc = [System.Security.AccessControl.FileSystemRights]::FullControl
+          $allow = [System.Security.AccessControl.AccessControlType]::Allow
+          $inheritBoth = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [System.Security.AccessControl.InheritanceFlags]::ObjectInherit
+          $noProp = [System.Security.AccessControl.PropagationFlags]::None
+          $sec.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule([System.Security.Principal.SecurityIdentifier]::new("S-1-5-18"), $fc, $inheritBoth, $noProp, $allow)))
+          $sec.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule([System.Security.Principal.SecurityIdentifier]::new("S-1-5-32-544"), $fc, $inheritBoth, $noProp, $allow)))
+          $sec.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($me, $fc, $inheritBoth, $noProp, $allow)))
+          $auRights = [System.Security.AccessControl.FileSystemRights]::WriteData -bor [System.Security.AccessControl.FileSystemRights]::AppendData
+          $sec.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule([System.Security.Principal.SecurityIdentifier]::new("S-1-5-11"), $auRights, [System.Security.AccessControl.InheritanceFlags]::None, $noProp, $allow)))
+          Set-Acl -Path $logsDir -AclObject $sec
+          "logs DACL stamped to the materialized owner-install shape; owner: $((Get-Acl $logsDir).Owner)"
           Start-Service NovaCleanService
           $deadline = (Get-Date).AddSeconds(240)
           do {
