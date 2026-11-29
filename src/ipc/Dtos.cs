@@ -52,6 +52,18 @@ public sealed class ScanStartPayload
     public string Mode { get; set; } = "";
     /// <summary>Required (non-empty) for custom; must be empty/absent otherwise. Each path must exist.</summary>
     public string[]? Paths { get; set; }
+    /// <summary>Phase 3: resume the interrupted scan recorded in the service's
+    /// scan checkpoint (same mode/roots; enumeration is repeated and the
+    /// already-processed prefix is skipped). Ignored when no checkpoint exists
+    /// for the requested mode — the service then starts a fresh scan.</summary>
+    public bool Resume { get; set; }
+}
+
+/// <summary>Payload for process.inspect. Start=true begins an inspection when
+/// none is running; the call always returns the latest inspection state.</summary>
+public sealed class ProcessInspectPayload
+{
+    public bool Start { get; set; }
 }
 
 public sealed class IdPayload
@@ -155,6 +167,153 @@ public sealed class ScanStatusResult
     public int FilesExcluded { get; set; }
     /// <summary>Files only partly inspected (e.g. archives with unscanned entries) (P1-010/P1-022).</summary>
     public int FilesPartiallyScanned { get; set; }
+    /// <summary>Phase 3: full coverage accounting for this scan (volumes,
+    /// directories, files by analysis depth, streams, exclusions, system
+    /// areas, final status in the spec vocabulary). Null for idle status
+    /// before any scan and on pre-Phase-3 services.</summary>
+    public ScanCoverageDto? Coverage { get; set; }
+    /// <summary>Phase 3: true when a previous scan of some mode was
+    /// interrupted (cancelled/failed/service stopped) and left a checkpoint
+    /// that scan.start with resume=true can continue.</summary>
+    public bool InterruptedScanAvailable { get; set; }
+    /// <summary>Human-readable detail about the interrupted scan (mode, progress, when).</summary>
+    public string? InterruptedScanDetail { get; set; }
+    /// <summary>The interrupted scan's mode (quick | full | custom), for a resume request. Null when none.</summary>
+    public string? InterruptedScanMode { get; set; }
+}
+
+// ---- Phase 3: coverage reporting ----
+
+/// <summary>Per-volume (per-root) coverage for one scan.</summary>
+public sealed class ScanVolumeCoverageDto
+{
+    /// <summary>Volume root, e.g. "C:\". For quick/custom scans this is the scan root itself.</summary>
+    public string Root { get; set; } = "";
+    public string Label { get; set; } = "";
+    /// <summary>NTFS | FAT32 | exFAT | ReFS | "" when unknown.</summary>
+    public string Format { get; set; } = "";
+    public bool Scanned { get; set; }
+    /// <summary>Why this volume/root was not scanned (not-ready, policy, duplicate physical volume…). Null when scanned.</summary>
+    public string? SkipReason { get; set; }
+    public long FilesDiscovered { get; set; }
+    public long FilesFullyAnalyzed { get; set; }
+    public long FilesInaccessible { get; set; }
+    public long DirectoriesInaccessible { get; set; }
+}
+
+/// <summary>Phase 3 §4: special system areas investigated by a Full Scan,
+/// from trusted metadata (registry, task store, boot files). Read-only —
+/// the probe never modifies any of it.</summary>
+public sealed class SystemAreasCoverageDto
+{
+    public int ServicesExamined { get; set; }
+    public int DriversExamined { get; set; }
+    public int ScheduledTasksExamined { get; set; }
+    public int StartupEntriesExamined { get; set; }
+    /// <summary>Windows boot loader files (winload) were found present. Absence is a finding, never an automatic repair.</summary>
+    public bool BootFilesPresent { get; set; }
+    /// <summary>mounted | not-mounted | inaccessible — EFI system partition reachability from the OS.</summary>
+    public string EfiStatus { get; set; } = "";
+    /// <summary>Bounded findings (missing binaries, binaries in user-writable locations, …).</summary>
+    public string[] Findings { get; set; } = Array.Empty<string>();
+    /// <summary>Windows security configuration observations (e.g. Defender policy values). Reported, never changed.</summary>
+    public string[] SecurityFindings { get; set; } = Array.Empty<string>();
+}
+
+/// <summary>
+/// Phase 3 §3 coverage report. Counts are measured, never estimated, and
+/// never rounded up: a file is "fully analyzed" only when the engine
+/// returned a definitive verdict for it. Categories are coverage
+/// dimensions, not a partition — a file that changed during its scan, for
+/// example, is counted both as analyzed and as changed.
+/// </summary>
+public sealed class ScanCoverageDto
+{
+    public int VolumesDiscovered { get; set; }
+    public int VolumesScanned { get; set; }
+    public ScanVolumeCoverageDto[] Volumes { get; set; } = Array.Empty<ScanVolumeCoverageDto>();
+    public long DirectoriesDiscovered { get; set; }
+    public long DirectoriesScanned { get; set; }
+    public long DirectoriesInaccessible { get; set; }
+    /// <summary>Directory reparse points (junctions/symlinks) NOT descended, by traversal policy (loop prevention).</summary>
+    public long DirectoriesSkippedReparse { get; set; }
+    public long FilesDiscovered { get; set; }
+    /// <summary>Files with a definitive engine verdict (clean or a detection).</summary>
+    public long FilesFullyAnalyzed { get; set; }
+    /// <summary>Files the engine could only partially analyze (archive entry caps, oversized hash-only is NOT partial — it is fully analyzed by hash).</summary>
+    public long FilesPartiallyAnalyzed { get; set; }
+    /// <summary>Files discovered but not readable at scan time (locked, access denied, vanished).</summary>
+    public long FilesInaccessible { get; set; }
+    /// <summary>Subset of partially analyzed files whose partiality is due to unsupported content (e.g. archive entries that could not be enumerated).</summary>
+    public long FilesUnsupported { get; set; }
+    /// <summary>Files skipped by policy: exact duplicates reached through overlapping roots (the physical file was scanned once).</summary>
+    public long FilesSkipped { get; set; }
+    /// <summary>Files whose size/mtime changed while they were being scanned.</summary>
+    public long FilesChangedDuringScan { get; set; }
+    /// <summary>Total recorded scan errors (files errored + directories inaccessible).</summary>
+    public long ScanErrors { get; set; }
+    public int ThreatsDetected { get; set; }
+    /// <summary>Detections quarantined as part of this scan. Scan detections are
+    /// quarantined only through the owner's remediation actions, so this is
+    /// normally 0 for a scan and "Threats remediated" does not apply.</summary>
+    public int ThreatsQuarantined { get; set; }
+    /// <summary>NTFS alternate data streams discovered on scanned files (named streams only).</summary>
+    public long StreamsDiscovered { get; set; }
+    public long StreamsScanned { get; set; }
+    /// <summary>Streams flagged suspicious (engine detection on a stream, or executable content hidden in a stream on a non-executable file).</summary>
+    public long StreamsSuspicious { get; set; }
+    /// <summary>Quarantine-store objects whose stored bytes were re-hashed and verified during this scan (the quarantine directory itself is excluded from recursive scanning — see ExclusionsApplied).</summary>
+    public int QuarantineItemsIntegrityChecked { get; set; }
+    public int QuarantineIntegrityFailures { get; set; }
+    /// <summary>Every exclusion in force for this scan, named — owner exclusions and the built-in quarantine-store exclusion. Nothing is excluded silently.</summary>
+    public string[] ExclusionsApplied { get; set; } = Array.Empty<string>();
+    /// <summary>Bounded honesty notes: what this scan does not cover (memory, firmware, unmounted EFI, raw disk…).</summary>
+    public string[] Notes { get; set; } = Array.Empty<string>();
+    /// <summary>Full scans only: special system areas investigated (§4). Null for quick/custom scans.</summary>
+    public SystemAreasCoverageDto? SystemAreas { get; set; }
+    /// <summary>Final status in the Phase 3 vocabulary: "&lt;Mode&gt; scan completed" |
+    /// "… with exclusions" | "… with inaccessible files" | "… incomplete" | "… cancelled" |
+    /// "Threats detected" | "Threats remediated" | "Verification required".</summary>
+    public string FinalStatus { get; set; } = "";
+    /// <summary>True when this run resumed an interrupted scan from its checkpoint.</summary>
+    public bool Resumed { get; set; }
+    /// <summary>True when enumeration hit the per-scan file bound and stopped early — coverage is knowingly partial.</summary>
+    public bool EnumerationTruncated { get; set; }
+}
+
+// ---- Phase 3: process inspection (separate from disk scans) ----
+
+public sealed class ProcessInfoDto
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = "";
+    /// <summary>Executable path; null when the OS would not disclose it (protected process / access denied) — counted in ProcessesInaccessible.</summary>
+    public string? ExecutablePath { get; set; }
+    /// <summary>SHA-256 of the executable file on disk, when readable.</summary>
+    public string? Sha256 { get; set; }
+    public int ModuleCount { get; set; }
+    public bool ModulesReadable { get; set; }
+    /// <summary>Observable indicators: executable-in-temp, executable-in-downloads,
+    /// executable-missing-from-disk, module-loaded-from-temp. Metadata
+    /// indicators only — no memory contents are read.</summary>
+    public string[] Flags { get; set; } = Array.Empty<string>();
+}
+
+public sealed class ProcessInspectionResult
+{
+    /// <summary>never-run | running | completed | failed</summary>
+    public string State { get; set; } = "never-run";
+    public DateTimeOffset? StartedAtUtc { get; set; }
+    public DateTimeOffset? FinishedAtUtc { get; set; }
+    public ProcessInfoDto[] Processes { get; set; } = Array.Empty<ProcessInfoDto>();
+    /// <summary>Processes whose executable path the OS would not disclose.</summary>
+    public int ProcessesInaccessible { get; set; }
+    public bool Truncated { get; set; }
+    public string Message { get; set; } = "";
+    /// <summary>Fixed honest label: what this inspection is and is not.</summary>
+    public string Label { get; set; } =
+        "Process inspection: metadata of running processes (executable paths, hashes, loaded modules, indicators). " +
+        "This is NOT a memory scan — process RAM contents are not read — and it is not part of Full Scan disk coverage.";
 }
 
 public sealed class QuarantineItemDto
@@ -189,6 +348,10 @@ public sealed class SettingsDto
     public bool AgentTunnelEnabled { get; set; }
     /// <summary>Public tunnel hostname (owner decision 2026-11-28). The DNS record is created at install time, never by the app.</summary>
     public string AgentTunnelHostname { get; set; } = "win-agt.novamail.store";
+    /// <summary>Phase 3: Full Scan also enumerates ready removable volumes (USB drives). Default false; the choice and its effect are always visible in the coverage report.</summary>
+    public bool FullScanIncludeRemovable { get; set; }
+    /// <summary>Phase 3: run scans on a below-normal-priority thread (low-priority background mode). Default false.</summary>
+    public bool ScanLowPriority { get; set; }
 }
 
 public sealed class EventDto
