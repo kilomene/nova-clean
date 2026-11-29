@@ -198,8 +198,19 @@ jobs:
           # published as a release asset. Generated AFTER staging so its
           # per-file hashes describe the exact payload bytes.
           New-Item -ItemType Directory -Force build\release | Out-Null
-          .\src\installer\scripts\generate-sbom.ps1 -PayloadDir build\payload -DependenciesJson docs\dependencies.json -Version "0.7.0" -OutputPath build\payload\docs\SBOM.spdx.json -ExtraDir build\cloudflared -BuildId "${{ github.run_id }}"
-          if ($LASTEXITCODE -ne 0) { throw "SBOM generation failed" }
+          # NOTE: do NOT gate a .ps1 invocation on $LASTEXITCODE - in a
+          # fresh pwsh step process it is $null until a NATIVE command
+          # runs, and $null -ne 0 is $true. That exact trap failed the
+          # first v0.7.0 attempt AFTER the SBOM had been written
+          # successfully. Gate on the thrown error + the output instead.
+          try {
+            .\src\installer\scripts\generate-sbom.ps1 -PayloadDir build\payload -DependenciesJson docs\dependencies.json -Version "0.7.0" -OutputPath build\payload\docs\SBOM.spdx.json -ExtraDir build\cloudflared -BuildId "${{ github.run_id }}"
+          } catch {
+            throw "SBOM generation failed: $($_.Exception.Message)"
+          }
+          if (-not (Test-Path build\payload\docs\SBOM.spdx.json)) { throw "SBOM generation produced no output file" }
+          $sbomCheck = Get-Content build\payload\docs\SBOM.spdx.json -Raw | ConvertFrom-Json
+          if ($sbomCheck.spdxVersion -ne "SPDX-2.3") { throw "SBOM output is not SPDX-2.3 (spdxVersion was '$($sbomCheck.spdxVersion)')" }
           Copy-Item build\payload\docs\SBOM.spdx.json build\release\SBOM.spdx.json
 
       - name: "DIAGNOSTIC: name the files the old flat merge corrupted (non-gating)"
