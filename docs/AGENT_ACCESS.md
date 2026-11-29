@@ -3,7 +3,14 @@
 Status: **pairing + tunnel supervision implemented** (Phase 9, tunnel
 milestone). The localhost Agent Deep-Clean API, the pairing flow, the
 owner-approval gate, the audit log, the kill switch, the UI screen and
-the cloudflared supervisor all exist in code. **cloudflared ships
+the cloudflared supervisor all exist in code. **Since v0.9.1 (owner
+order, 2026-11-29) Agent Access and the tunnel are ON BY DEFAULT on a
+fresh install** — "it is supposed to be automatically on": the
+listener comes up with the service, and when the tunnel config files
+are present in the tunnel folder the tunnel comes up on its own too.
+The kill switch still turns everything off, and the approval gate for
+destructive remote execution is unchanged — the door being open is
+not action approval. **cloudflared ships
 bundled** as an optional installer component since Phase 6 (pinned and
 verified — see `docs/DEPENDENCY_INVENTORY.md`), and no tunnel exists
 until the owner does the one-time install-time setup in their own
@@ -49,11 +56,21 @@ Security invariants:
 - The API binds **127.0.0.1 only**. The tunnel, when the owner enables it
   in the later milestone, reaches only this API — never Windows itself,
   never the named pipe, never any other local service.
-- **Tunnel off by default.** Agent Access itself is off by default
-  (`agentAccessEnabled = false`); the HTTP listener does not start unless
-  the owner enables it and the kill switch is off. The tunnel supervisor
-  runs only when Agent Access AND `agentTunnelEnabled` are on and the
-  kill switch is off.
+- **On by default (v0.9.1, owner order).** Agent Access and the
+  tunnel default to ON (`agentAccessEnabled = true`,
+  `agentTunnelEnabled = true` on a fresh install): the HTTP listener
+  starts with the service, and the tunnel supervisor brings the tunnel
+  up on its own whenever the tunnel config files are present. The
+  owner can turn either off at any time, and the kill switch stops
+  both immediately. The fail-secure gates still apply in every state:
+  no listener and no tunnel while the data-directory DACL is out of
+  policy or the agent token store failed to initialize, and a
+  tamper-degraded state load forces Agent Access OFF with the kill
+  switch engaged until the owner re-configures. When the tunnel files
+  are missing, the Agent Access screen says so plainly — the tunnel
+  files are missing, remote access through the hostname is off, local
+  Agent Access is unaffected, and the files are the owner's to place —
+  instead of showing a dead toggle state.
 - **Pairing before access.** An agent pairs once: `POST /agent/pair`
   with the per-install token in the body returns a session token
   (24-hour expiry, in-memory only). The install token authenticates
@@ -169,9 +186,14 @@ with the owner's settings on every settings change:
    **win-agt.novamail.store**, in the owner's own Cloudflare account.
    The app never creates DNS records or Cloudflare resources and holds
    no Cloudflare credentials.
-3. **The tunnel config + credentials file** placed in
-   `%ProgramData%\NovaClean\tunnel\` (ingress:
-   `win-agt.novamail.store` → `http://127.0.0.1:47821`).
+3. **The tunnel config + credentials file** — since v0.9.1 the owner
+   places them in a folder named `tunnel` BESIDE the installer exe
+   before running it, and the installer copies them into
+   `%ProgramData%\NovaClean\tunnel\` during setup, before the service
+   first starts (the owner's installation law: nothing is left for the
+   owner to copy by hand). Placing them directly in the data folder
+   works too. Ingress: `win-agt.novamail.store` →
+   `http://127.0.0.1:47821`.
 4. **An end-to-end test from an external network** on a real PC before
    remote operation is described as working — code, config and local
    protocol proof are what this repository delivers.
