@@ -204,7 +204,7 @@ jobs:
           # first v0.7.0 attempt AFTER the SBOM had been written
           # successfully. Gate on the thrown error + the output instead.
           try {
-            .\src\installer\scripts\generate-sbom.ps1 -PayloadDir build\payload -DependenciesJson docs\dependencies.json -Version "0.9.1" -OutputPath build\payload\docs\SBOM.spdx.json -ExtraDir build\cloudflared -BuildId "${{ github.run_id }}"
+            .\src\installer\scripts\generate-sbom.ps1 -PayloadDir build\payload -DependenciesJson docs\dependencies.json -Version "0.9.2" -OutputPath build\payload\docs\SBOM.spdx.json -ExtraDir build\cloudflared -BuildId "${{ github.run_id }}"
           } catch {
             throw "SBOM generation failed: $($_.Exception.Message)"
           }
@@ -918,6 +918,158 @@ jobs:
           "Settings persistence: state.json on disk holds every flipped value."
           "OWNER-INSTALL CONTEXT: DataDirSecure held with the data tree owned by the interactive admin user, the Agent API listener started, and the Phase 7 scripted agent session passed (v0.9.1 regression section)."
 
+      - name: "SMOKE 5.6/6: v0.9.2 upgrade shaped file wounds - owner only DACLs on agent-token.txt and defs.db heal at startup"
+        shell: pwsh
+        run: |
+          # v0.9.2: reproduce the owner's Dell wounds in their exact
+          # shape. His v0.9.1 self check banner reported the service
+          # DEGRADED with the token store FAILED (access to
+          # agent-token.txt denied) and the definitions state
+          # 'invalid', while every FOLDER was in policy: the wounds
+          # were FILE level DACLs left by a morning of manual
+          # permission repair on upgrade carried state, and the folder
+          # only policy could neither see nor heal them. This section
+          # wounds the two files the same way (DACL severed from the
+          # parent, the gate's interactive user only, SYSTEM shut
+          # out), leaves the folder DACLs in policy, restarts the
+          # service, and asserts the startup file healing repaired
+          # both files, the token store reports healthy, the
+          # definitions report the verified bundled seed as current,
+          # the agent listener is up (the scripted session passes),
+          # and the health data shows no degradation from these two
+          # items. Phase B then corrupts the defs.db CONTENT and
+          # proves the bundled seed restore end to end. Phase A also
+          # seeds the pre migration carried state (Agent Access off,
+          # kill switch engaged, the v0.9.2 migration marker removed,
+          # integrity HMAC recomputed with the data dir's own key) and
+          # asserts the one time Agent Access migration ran exactly
+          # once and the listener reconciled up after healing; Phase C
+          # proves the owner's own later off choice is never re-flipped.
+          $dataDir = Join-Path $env:ProgramData "NovaClean"
+          $eventsLog = Join-Path $dataDir "logs\events.jsonl"
+          $bundledVersionLine = Get-Content signatures\defs.db | Where-Object { $_ -like "version *" } | Select-Object -First 1
+          $bundledVersion = $bundledVersionLine.Substring(8).Trim()
+          "Bundled definitions version (repo): $bundledVersion"
+          function Set-OwnerOnlyDacl([string]$path) {
+            $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+            $acl = New-Object System.Security.AccessControl.FileSecurity
+            $acl.SetOwner($currentUser)
+            $acl.SetAccessRuleProtection($true, $false)
+            $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($currentUser, "FullControl", "Allow")
+            $acl.AddAccessRule($rule)
+            Set-Acl -Path $path -AclObject $acl
+          }
+          function Restart-NovaCleanService {
+            Stop-Service NovaCleanService -Force
+            (Get-Service NovaCleanService).WaitForStatus('Stopped', '00:01:30')
+            Start-Service NovaCleanService
+            # Generous budget: the owner's PC took about 151 s to
+            # start; a slow but healthy start must not fail here.
+            (Get-Service NovaCleanService).WaitForStatus('Running', '00:03:30')
+          }
+          function Invoke-AgentSessionOnly([string]$outName, [switch]$TolerateFailure) {
+            $out = Join-Path $env:TEMP $outName
+            if (Test-Path $out) { Remove-Item $out -Force }
+            $p = Start-Process dotnet -ArgumentList @("run", "--project", "src\smoke-driver", "-c", "Release", "--", "--agent-session-only", "--data-dir", $dataDir, "--out", $out) -Wait -PassThru -NoNewWindow
+            if ($p.ExitCode -ne 0 -and -not $TolerateFailure) { throw "agent-session-only run ($outName) exit code $($p.ExitCode)" }
+            return Get-Content $out -Raw | ConvertFrom-Json
+          }
+          function Seed-CarriedState([bool]$agentOn, [bool]$killEngaged, [bool]$stripMarker) {
+            # Rewrites state.json the way an older build left it: the
+            # payload values changed (and, for the pre migration seed,
+            # the v0.9.2 marker property removed), with the integrity
+            # HMAC recomputed over the exact payload text using the
+            # data dir's own state-integrity.key, so the service loads
+            # it as genuine carried state. The service must be stopped.
+            $statePath = Join-Path $dataDir "state.json"
+            $key = [System.IO.File]::ReadAllBytes((Join-Path $dataDir "state-integrity.key"))
+            $payload = (Get-Content $statePath -Raw | ConvertFrom-Json).payload
+            $payload.settings.agentAccessEnabled = $agentOn
+            $payload.agentKillSwitchEngaged = $killEngaged
+            if ($stripMarker) { $payload.PSObject.Properties.Remove("agentAccessAutoMigrationApplied") }
+            $payloadJson = $payload | ConvertTo-Json -Depth 10 -Compress
+            $hmac = [System.Security.Cryptography.HMACSHA256]::new($key)
+            $hex = ([System.BitConverter]::ToString($hmac.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($payloadJson)))).Replace("-", "").ToLower()
+            [System.IO.File]::WriteAllText($statePath, '{"payload":' + $payloadJson + ',"integrity":"' + $hex + '"}')
+          }
+          function Read-StatePayload {
+            return (Get-Content (Join-Path $dataDir "state.json") -Raw | ConvertFrom-Json).payload
+          }
+          # ---- Phase A: the DACL wounds heal at startup, and the
+          # ---- carried pre migration state is migrated once ----
+          $logCountBefore = (Get-Content $eventsLog).Count
+          Stop-Service NovaCleanService -Force
+          (Get-Service NovaCleanService).WaitForStatus('Stopped', '00:01:30')
+          Seed-CarriedState $false $true $true
+          Set-OwnerOnlyDacl (Join-Path $dataDir "agent-token.txt")
+          Set-OwnerOnlyDacl (Join-Path $dataDir "definitions\defs.db")
+          "Wounds applied (owner only DACLs on agent-token.txt and definitions\defs.db; folders untouched). Restarting the service..."
+          Start-Service NovaCleanService
+          (Get-Service NovaCleanService).WaitForStatus('Running', '00:03:30')
+          $newLines = (Get-Content $eventsLog | Select-Object -Skip $logCountBefore) -join "`n"
+          if ($newLines -notmatch "startup succeeded") { throw "WOUND HEAL: the service did not report a successful startup after the file wounds" }
+          if ($newLines -match "AGENT TOKEN STORE FAILED") { throw "WOUND HEAL: the token store still reports FAILED after the wound restart" }
+          if ($newLines -notmatch [regex]::Escape("DATA DIR FILE REPAIRED: agent-token.txt")) { throw "WOUND HEAL: no file repair line for agent-token.txt in the new event log entries" }
+          if (-not $newLines.Contains("DATA DIR FILE REPAIRED: definitions")) { throw "WOUND HEAL: no file repair line for the definitions package in the new event log entries" }
+          if ($newLines -notmatch "AGENT ACCESS MIGRATION") { throw "MIGRATION: the one time Agent Access migration did not run on the seeded pre migration state" }
+          $payloadA = Read-StatePayload
+          if ($payloadA.settings.agentAccessEnabled -ne $true) { throw "MIGRATION: the saved state does not read Agent Access on after the migration" }
+          if ($payloadA.agentKillSwitchEngaged -ne $false) { throw "MIGRATION: the saved state does not read the kill switch disengaged after the migration" }
+          if ($payloadA.agentAccessAutoMigrationApplied -ne $true) { throw "MIGRATION: the saved state does not carry the applied marker after the migration" }
+          "Migration passed: the seeded carried state (Agent Access off, kill switch engaged, no marker) was migrated once; the saved state now reads on, disengaged, marker applied."
+          $r = Invoke-AgentSessionOnly "nc-092-wound.json"
+          if ($r.healthServiceState -eq "degraded") { throw "WOUND HEAL: health still reports degraded after the wound restart" }
+          if ($r.tokenStoreHealthy -ne $true) { throw "WOUND HEAL: the token store does not report healthy after healing (error: $($r.tokenStoreError))" }
+          if ($r.definitionsStatus -ne "current") { throw "WOUND HEAL: definitions status is '$($r.definitionsStatus)', expected 'current'" }
+          if ($r.definitionsVersion -ne $bundledVersion) { throw "WOUND HEAL: definitions version '$($r.definitionsVersion)' is not the bundled '$bundledVersion'" }
+          if (-not $r.p7AgentSessionOk) { throw "WOUND HEAL: the scripted agent session failed after the wound restart (the listener is not up)" }
+          if (-not $r.passed) { throw "WOUND HEAL: the agent-session-only run did not pass after the wound restart" }
+          "Phase A passed: both file wounds repaired at startup; token store healthy; definitions current at the bundled version; agent session live; no degradation."
+          # ---- Phase B: corrupted defs.db content restores the seed ----
+          $defsPath = Join-Path $dataDir "definitions\defs.db"
+          $prevPath = Join-Path $dataDir "definitions\defs.previous.db"
+          Stop-Service NovaCleanService -Force
+          (Get-Service NovaCleanService).WaitForStatus('Stopped', '00:01:30')
+          if (Test-Path $prevPath) { Remove-Item $prevPath -Force }
+          [System.IO.File]::WriteAllBytes($defsPath, [System.Text.Encoding]::UTF8.GetBytes("garbage - not a definitions package"))
+          $logCountBeforeB = (Get-Content $eventsLog).Count
+          Start-Service NovaCleanService
+          (Get-Service NovaCleanService).WaitForStatus('Running', '00:03:30')
+          $newLinesB = (Get-Content $eventsLog | Select-Object -Skip $logCountBeforeB) -join "`n"
+          if ($newLinesB -notmatch "DEFINITIONS RESTORED") { throw "SEED RESTORE: no DEFINITIONS RESTORED line after restarting with a corrupted defs.db" }
+          if ($newLinesB -match "AGENT ACCESS MIGRATION") { throw "MIGRATION: the migration ran a second time on the seed restore restart" }
+          $rb = Invoke-AgentSessionOnly "nc-092-seed.json"
+          if ($rb.definitionsStatus -ne "current") { throw "SEED RESTORE: definitions status is '$($rb.definitionsStatus)' after the seed restore, expected 'current'" }
+          if ($rb.definitionsVersion -ne $bundledVersion) { throw "SEED RESTORE: definitions version '$($rb.definitionsVersion)' is not the bundled '$bundledVersion' after the restore" }
+          if ($rb.tokenStoreHealthy -ne $true) { throw "SEED RESTORE: the token store lost health across the seed restore restart" }
+          if ($rb.healthServiceState -eq "degraded") { throw "SEED RESTORE: health reports degraded after the seed restore" }
+          if (-not $rb.passed) { throw "SEED RESTORE: the agent-session-only run did not pass after the seed restore" }
+          "Phase B passed: the corrupted definitions package was restored from the bundled seed copy in the install folder and verified current."
+          # ---- Phase C: after the migration, the owner's own hand rules ----
+          # The owner turns Agent Access off himself (seeded with the
+          # marker KEPT, exactly the file his own save would leave).
+          # A restart must not re-run the migration and must not
+          # re-flip his choice: the saved state still reads off, no
+          # migration line appears, and the agent session stays down
+          # (while the rest of the product reports healthy).
+          Stop-Service NovaCleanService -Force
+          (Get-Service NovaCleanService).WaitForStatus('Stopped', '00:01:30')
+          Seed-CarriedState $false $false $false
+          $logCountBeforeC = (Get-Content $eventsLog).Count
+          Start-Service NovaCleanService
+          (Get-Service NovaCleanService).WaitForStatus('Running', '00:03:30')
+          $newLinesC = (Get-Content $eventsLog | Select-Object -Skip $logCountBeforeC) -join "`n"
+          if ($newLinesC -match "AGENT ACCESS MIGRATION") { throw "MIGRATION: the migration re ran over the owner's own Agent Access choice" }
+          $payloadC = Read-StatePayload
+          if ($payloadC.settings.agentAccessEnabled -ne $false) { throw "MIGRATION: the owner's off choice did not survive the restart (something re flipped it)" }
+          $rc = Invoke-AgentSessionOnly "nc-092-owner-off.json" -TolerateFailure
+          if ($rc.tokenStoreHealthy -ne $true) { throw "OWNER OFF STATE: the token store lost health in the owner's off state" }
+          if ($rc.definitionsStatus -ne "current") { throw "OWNER OFF STATE: definitions status is '$($rc.definitionsStatus)' in the owner's off state, expected 'current'" }
+          if ($rc.healthServiceState -eq "degraded") { throw "OWNER OFF STATE: health reports degraded in the owner's off state" }
+          if ($rc.p7AgentSessionOk) { throw "OWNER OFF STATE: the agent session succeeded although Agent Access stayed off by the owner's own hand" }
+          "Phase C passed: the owner's own off choice survived a restart untouched; the migration did not run again; the rest of the product stayed healthy."
+          "UPGRADE SHAPED FILE WOUNDS: owner only file DACLs on agent-token.txt and defs.db healed at startup, a corrupted defs.db was restored from the bundled seed, and the one time Agent Access migration applied the owner's automatic order to seeded carried state exactly once (v0.9.2 section)."
+
       - name: "SMOKE 6/6: Desktop app launches normally, stays alive 15s, writes no crash log"
         shell: pwsh
         run: |
@@ -968,7 +1120,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: nova-clean-0.9.1-screenshots
+          name: nova-clean-0.9.2-screenshots
           path: |
             build/smoke/screenshots/**
             build/smoke/smoke-result.json
@@ -1161,7 +1313,7 @@ jobs:
           $dotnetInfo = (dotnet --info | Select-String "Version:|RID:" | ForEach-Object { $_.Line.Trim() }) -join "; "
           $signed = Test-Path build\signing-subject.txt
           @(
-            "NOVA Clean 0.9.1 - BUILD INFO"
+            "NOVA Clean 0.9.2 - BUILD INFO"
             "commit: ${{ github.sha }}"
             "workflow run: ${{ github.run_id }}"
             "built (UTC): $((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))"
@@ -1207,7 +1359,7 @@ jobs:
           $marker = if (Test-Path build\release\SIGNED.txt) { "build\release\SIGNED.txt" } else { "build\release\UNSIGNED.txt" }
           $assets = @($installer.FullName, "build\release\SHA256SUMS.txt", "build\release\SBOM.spdx.json", "build\release\BUILD-INFO.txt", $marker)
           foreach ($a in $assets) { if (-not (Test-Path $a)) { throw "Release asset missing: $a" } }
-          $notes = "NOVA Clean $tag - v0.9.1, a fix and owner-orders release on top of the Phase 8 qualification build (v0.9.0): two service bugs found on the owner's own PC, plus his same-session orders (settings persistence, Agent Access and the tunnel on by default, launch honesty and the first-run self check, automatic online definitions, and the installation law) - UNSIGNED development build (no code-signing certificate was used; see UNSIGNED.txt). Verify downloads with SHA256SUMS.txt; BUILD-INFO.txt records the build provenance; the SPDX SBOM ships with the release. Classification remains ALPHA, as qualified by the Phase 8 report and its v0.9.1 addendum (PHASE-8-ADDENDUM-V091.md). THE BUG: on the owner's own PC, Agent Access never worked - the Agent Access screen showed the listener down and the tunnel never started, while scanning and the rest of the product worked. The installed service's own startup log carried the reason verbatim: at every start the data-directory ACL policy check failed on the logs directory with an 'unexpected Allow ACE' for the owner's own account SID, so the service ran DEGRADED (fail-secure by design: local IPC and scanning continue; the Agent API listener and the tunnel are not started). ROOT CAUSE: the logs directory policy grants CREATOR OWNER FullControl so the interactive user owns and can read back the log files the UI writes there. On a real owner install the data directories are owned by the owner (the elevated installer ran as his admin account), and Windows materializes that CREATOR OWNER entry in the logs directory's own DACL as the owner's SID. v0.9.0's verification did not know that materialized form: it rejected the owner's ACE as unexpected, and its repair could never converge, because re-applying the same policy DACL materializes the same way. Every CI gate run installs as SYSTEM, where CREATOR OWNER materializes as the SYSTEM SID - an ACE the policy already allows - so no gate run could see this bug. THE FIX (DataDirSecurity): for the logs directory only, an Allow FullControl ACE held by the directory's CURRENT OWNER is now accepted as the materialized CREATOR OWNER entry and counts toward that requirement. Nothing else was loosened: any other extra Allow ACE still fails, inheritance must still be disabled, SYSTEM and Administrators FullControl are still required, the Authenticated Users write-only folder-level rule is unchanged, and the policy DACL itself is unchanged, so SYSTEM-owned installs (including this gate) behave exactly as before. SECOND BUG, from the same startup log minutes later: after the permission repair work on the data directory, agent-token.txt could no longer be read, and the AgentTokenStore constructor threw (File.ReadAllText in EnsureExists) straight out of ServiceCore construction - the process exited before the service host ran, taking the ENTIRE service down, antivirus protection included, over an agent-access file. The same machine had started fine earlier that morning; the token file's state changed during the repair work. THE FIX (AgentTokenStore containment): token store initialization failure can never fail ServiceCore construction again. The store catches the failure and reports it (Healthy/LastError, the audit log's pattern); while unhealthy, pairing fails closed, the Agent API listener and the tunnel are held down, health reports degraded, and the IPC agent status carries the failure and its reason - while scanning, monitoring, quarantine and local IPC run normally. A successful token rotation after the file becomes writable restores health without a restart. DPAPI migration for the readable case is unchanged, and corrupt content in a writable directory still self-heals with a fresh token, exactly as before. THIRD FIX, from the same session (the owner: settings do not save — he toggled real time protection, quick scan, cloud reputation, full scan, low priority scan, the ransomware guard and more, and after leaving Settings the values did not stick). The full path was traced: the service side is sound (serialized dispatch, read-modify-write from current state, atomic integrity-wrapped persistence), and the fault was in the DESKTOP — every settings write was fire-and-forget, the service's confirmed settings response was discarded, and the screen kept showing the value the owner had asked for even when the write never landed (his service was intermittently down that morning under the second bug, so his saves failed while looking successful). Now every settings save is confirmed: the service's returned settings are applied to the screen, and a failed save reloads the service's actual values, reverts the toggle, and says plainly that the save did not land. OWNER ORDERS APPLIED IN THIS RELEASE. (1) Agent Access and the tunnel are ON BY DEFAULT on a fresh install (the owner: it is supposed to be automatically on) — when the tunnel config files are present, the service brings the listener and the tunnel up on its own at start. The kill switch still turns everything off, the fail-secure gates still hold the door shut when unhealthy, and the Phase 1 consent gate for destructive remote EXECUTION is unchanged: the door being open is not action approval. When the tunnel files are absent, the Agent Access screen says so plainly — files missing, remote access off, local access unaffected — instead of a dead toggle state. (2) Launch honesty and the first-run self check: the desktop shell checks the whole environment in one pass at launch (service state, data-directory security state, definitions state, agent listener and tunnel state) and shows anything not plainly working in ONE banner at the top of the window with what it means; when the service is unreachable that one message leads, instead of every screen timing out on its own. (3) Internet wraps around everything (the owner's standing law): when an online definitions source is configured, the service checks it BY ITSELF — once shortly after start and every 6 hours — through the same verified Phase 7 channel as a manual check; offline or unreachable, the current verified definitions stay, nothing degrades, nothing nags. Cloud reputation: no cloud reputation service exists in this product (the Updates screen has always said so), so there is no lookup to automate and nothing was faked; the setting remains a recorded preference. (4) The installation law: an installer is an installation manager. A tunnel folder beside the installer exe (config.yml + credentials) is now copied BY THE INSTALLER into the data dir tunnel folder during setup, before the service first starts — never by hand. And before the installer calls itself done, it verifies the install: it waits for the service, proves it answers on its IPC pipe, and proves its startup trace shows a completed start with no failure; the verdict is written to install-verification.txt in the install folder and to the setup log, and on failure the finished page says plainly what did not come up instead of declaring success. REGRESSION COVERAGE: new unit tests pin the materialized shape (an owner-SID FullControl ACE verifies compliant for the logs policy, in place of and alongside CREATOR OWNER; the same ACE on a non-logs directory still fails; an unrelated extra ACE on logs still fails; a weaker-than-FullControl owner ACE does not count). For the second bug, new tests pin the containment contract: a locked token file, a directory in the token file's place, and a read-only garbage token file all construct without throwing and fail closed; at the ServiceCore level a locked token file still constructs, reports the failure in the IPC agent status, and shows degraded health; healthy stores pair, rotate and self-heal exactly as before. Further unit tests pin the settings round trip (every value survives a store restart; sequential single-key saves compose with no lost updates), the default-on contract (fresh state has Agent Access and the tunnel enabled; a started service reconciles the listener up on its own; the kill switch still holds it down), and the automatic definitions check (no source = silent no-op; unreachable source = honest state, definitions untouched, nothing throws). The gate itself now reproduces the owner-install context: a new SMOKE 5.5/6 section stops the service, moves ownership of the installed data tree to the gate's interactive admin user, stamps the logs DACL into the exact materialized shape the owner's verifier rejected (takeown alone was proven not to reproduce the bug - the already-applied policy DACL verified without re-application), restarts the service, and asserts the new startup log entries show no ACL policy failure, health does not report degraded, and the Phase 7 scripted agent session passes in that context (re-run through the test-only driver's new --agent-session-only mode). The same section then proves settings persistence (a batch of the owner's own toggles set through IPC, the service restarted, every value read back through IPC and asserted in the on-disk state payload), the automatic definitions check (the restarted service fetches a loopback mock source BY ITSELF, proven by the mock's recorded request and the service's own auto-check event line, with no manual check call), and a real Quick Scan through IPC landing its EICAR detection in the owner context. The installation law is proven three ways: fixture tunnel files staged beside the installer are asserted in the data dir tunnel folder after install (SMOKE 3/6) and read by the service (SMOKE 5.5/6); the healthy install's end-of-install verification marker must say PASS (SMOKE 3/6); and a scratch installer built over a deliberately corrupted service executable must report FAIL in its marker and its setup log (SMOKE 8/8). The offline half of the internet law is this gate itself: the entire protection and scanning suite runs under the egress block, on local strength alone. That section was proven against the unfixed code first: the pre-fix release-gate run failed at exactly that section (the run is referenced in the addendum). SECONDARY FIX, from the same owner-PC evidence: the owner's service took about 151 seconds to start (startup log 06:48:58 to 06:51:29), long enough for Start-Service and Restart-Service to report failure while the process later came up. The SCM host now heartbeats START_PENDING with an incrementing checkpoint during initialization, so a slow start is reported as still starting instead of failed. UNCHANGED, stated plainly: the build is still UNSIGNED (the Authenticode pipeline is wired and inert; the certificate is the owner's purchase decision); definitions remain the Phase 2 signed SEED (EICAR plus synthetic self-authored families ONLY - no real-world malware coverage); no licensed independent corpus exists and NO claim of beating commercial antivirus products is made; bootable WinRE/USB recovery media remains documented, not built; and a live tunnel session from an external network is still proven only on the owner's PC (the win-agt.novamail.store tunnel and DNS record were created with the owner on 2026-11-29; the end-to-end session proof lands once this build is installed there). Everything from Phases 1-8 stands and is re-proven by this gate (every Phase 1-8 section, plus the new SMOKE 5.5/6 owner-context section): the offline bundle with egress blocked, Defender state unchanged by install, the verified bundled cloudflared (genuine accepted, tampered refused), the Phase 3 full-scan proofs, the Phase 4 ransomware simulation with zero deletions, the Phase 5 live and offline remediation chains, the Phase 7 agent session and online-update rejections, the Phase 8 security section, a valid full-window screenshot of every screen (workflow artifact: nova-clean-0.9.1-screenshots), and the gating uninstall-cleanliness check."
+          $notes = "NOVA Clean $tag - v0.9.2, a fix release on top of v0.9.1: the data directory policy now heals at FILE level, closing the two wounds the owner's own PC reported through the self check banner - UNSIGNED development build (no code signing certificate was used; see UNSIGNED.txt). Verify downloads with SHA256SUMS.txt; BUILD-INFO.txt records the build provenance; the SPDX SBOM ships with the release. Classification remains ALPHA, as qualified by the Phase 8 report and its addenda (PHASE-8-ADDENDUM-V091.md, PHASE-8-ADDENDUM-V092.md). THE BUG: on the owner's Dell running v0.9.1 the service was alive (real time monitoring producing real reconciliation events, every screen live) but the self check banner reported it running but DEGRADED, with two items: the definitions state was 'invalid' (version empty), not the current verified set; and the agent token store was FAILED (agent-token.txt could not be read, created or migrated: access to the path C:\ProgramData\NovaClean\agent-token.txt is denied), pairing unavailable, the rest of the product unaffected. Both files were upgrade carried state from the v0.9.0 install, whose data directory had been through a morning of manual permission repair (takeown to the owner, recursive icacls resets, a replace grant on one log file). ROOT CAUSE: DataDirSecurity.EnsurePolicy repairs the data root and the five policy subdirectories, but it never looked at the FILES inside them. A file can carry its own DACL that shuts LocalSystem out while every folder around it is perfectly in policy, and both wounded files did. THE FIX: at startup, in the ServiceCore constructor and BEFORE the components that consume the files initialize, the service now enforces a file level policy (DataDirSecurity.EnsureFilePolicy) over the files it owns: the thirteen data root files of the Phase 6 uninstall contract inventory (agent-token.txt, agent-audit.jsonl, owner.sid, state.json, state-integrity.key, events.jsonl, quarantine-index.json, quarantine-journal.jsonl, protection-incidents.jsonl, integrity-baseline.json, recovery-state.json, scan-checkpoint.json, monitor-state.json), definitions\defs.db and definitions\defs.previous.db, the startup trace in logs, and every file present in the quarantine and tunnel folders (the tunnel files are covered because the installer places them BEFORE the folder lock is applied, so they are born carrying the wider ProgramData permissions the folder policy exists to replace). Each existing file is checked two ways: (a) its DACL matches the file policy defined in code (inheritance from the locked parent folder enabled; the effective Allow set is exactly SYSTEM FullControl plus Administrators FullControl plus the file owner's FullControl, the materialized CREATOR OWNER entry the folder policy itself produces), and (b) the service can actually open it the way its consumer needs. Repair follows the folder philosophy: strip the file's explicit rules so it inherits the locked folder policy, take ownership first when the DACL refuses even that, then verify both checks again. The folder policy itself is unchanged and runs first, and the fail closed listener and tunnel gates evaluate the healed state, exactly as before. THE TOKEN RULE: if agent-token.txt remains access denied after its permissions repair, it is treated as a corrupt token store: the unreadable file is moved aside to a timestamped forensic copy (agent-token.txt.unreadable-*, never silently destroyed; the uninstaller removes the copies with the product), a fresh token is created, and the repair report says plainly that pairing was reset. A transient sharing lock is NOT unreadability: a locked file is reported as locked and left completely alone, with no repair and no recreate. DEFINITIONS: after the file repair, if the engine still reports the package 'invalid' or 'missing', the service restores the bundled seed from a pristine copy the installer now keeps in the app folder (definitions\defs-seed.db, refreshed on every install), drops the engine serve session so it reloads from disk, and reports healed only when the engine verifies the restored package; otherwise the honest invalid state stands and the log says so. THE CARRIED STATE MIGRATION: the same live session showed the second upgrade wound. On the owner's UPGRADE install the Agent Access screen read 'Not running (Agent Access is disabled)' and the tunnel read disconnected with the kill switch engaged, although his standing order is that Agent Access connects automatically. The v0.9.1 default on flip only covered FRESH state; his install upgraded over a state.json written in the v0.9.0 broken save era, so the stored values said disabled and engaged, values he never truly chose, and the upgrade faithfully respected them. The fix is a ONE TIME migration: when the service starts on a data directory whose stored state loaded cleanly and does not yet carry the migration marker (a marker inside the integrity wrapped state file, so it is covered by the same tamper check as every other setting), it sets Agent Access on and the kill switch disengaged, saves through the normal confirmed state path, stamps the marker in the same save, and writes a plain event log entry saying the migration applied the owner's automatic Agent Access order to carried state. It can never run twice, and after it the owner's own hand on the switches rules: nothing flips them again. Fresh installs keep the v0.9.1 defaults and are not flipped (their marker is stamped without any change), and a state file that fails its integrity check is never migrated: the fail safe values stand until the owner re configures. THE SCAN RATE: the same session's third finding was a feeling with no number: a Full Scan over 592,606 files on the owner's Dell feels slow, and the Scan Running screen showed only a bare file count. The service's scan status now carries the measured scan rate (files per second over a rolling 30 second window of real progress samples) and an estimated seconds remaining derived from that rate and the remaining file count, and the Scan Running screen shows both, the remaining time labelled an estimate. When the rate cannot be computed yet (the scan just started, or the count has not moved) the service sends no figure and the screen says the rate is still measuring instead of inventing one. Display only: no engine or scan behavior changed. REPORTING: every repair, reset and unresolved problem is written to the startup trace and the event log in plain words (the file, what was wrong, what was done), and the self check banner reflects the healed state on the next UI read, because the healing runs before the consumers initialize. REGRESSION COVERAGE: new unit tests pin the file policy shape (the policy shape compliant; an owner only severed DACL refused; a broad principal ACE refused; a missing Administrators entry refused; a stranger user's ACE refused) and the healing rules on disk (an owner only DACL on the token file repaired in place with its content intact and no forensic copy; a token file that stays unreadable moved to its forensic copy with the store recreating healthy; a sharing locked token file left alone; the seed restore file mechanics; and a ServiceCore level proof that an unreadable token file is healed during construction, before the token store initializes).  Further unit tests pin the migration (a carried off state is flipped once and persisted with its marker; the owner's later choices are never re flipped; fresh installs are untouched and unwritten) and the scan rate math (the rate from synthetic progress samples; the zero elapsed and zero count edges yield no rate; the rolling window baseline; the sparse trickle fallback; the estimate edges). The gate gains an UPGRADE SHAPED section (SMOKE 5.6/6): after the owner context section, the gate sets the agent-token.txt and definitions\defs.db DACLs to the gate's interactive user only (SYSTEM denied) with the folder DACLs left in policy, restarts the service, and asserts from the service's own outputs that both files were repaired (the startup trace carries the repair line for each file), the token store reports healthy, the definitions report the verified bundled seed as current, the scripted agent session passes (the listener is up), and the health data shows no degradation from these two items. It then corrupts the defs.db content, restarts again, and asserts the bundled seed restore line and a current verified definitions state. The same section seeds the pre migration carried state before the wound restart (Agent Access off, kill switch engaged, the migration marker removed, the integrity HMAC recomputed with the data dir's own key) and asserts the migration ran exactly once, the saved state reads on and disengaged with the marker applied, and the agent session came up after healing; a final phase turns Agent Access off as the owner would, restarts, and asserts the choice survived untouched, with no second migration and the rest of the product healthy. The BEFORE evidence for this section is the owner's own v0.9.1 Dell quoted above: the same two asserts failed there in the wild, so no separate pre fix gate run was spent reproducing what the owner's machine had already proven. UNCHANGED, stated plainly: the build is still UNSIGNED (the Authenticode pipeline is wired and inert; the certificate is the owner's purchase decision); definitions remain the Phase 2 signed SEED (EICAR plus synthetic self authored families ONLY, no real world malware coverage); no licensed independent corpus exists and NO claim of beating commercial antivirus products is made; bootable WinRE/USB recovery media remains documented, not built; and a live tunnel session from an external network is still proven only on the owner's PC (the win-agt.novamail.store tunnel and DNS record were created with the owner on 2026-11-29; the end to end session proof lands once this build is installed there). Everything from Phases 1 to 8 and v0.9.1 stands and is re-proven by this gate (every earlier section, plus the new SMOKE 5.6/6 upgrade shaped section): the offline bundle with egress blocked, Defender state unchanged by install, the verified bundled cloudflared (genuine accepted, tampered refused), the Phase 3 full scan proofs, the Phase 4 ransomware simulation with zero deletions, the Phase 5 live and offline remediation chains, the Phase 7 agent session and online update rejections, the Phase 8 security section, the v0.9.1 owner context section, a valid full window screenshot of every screen (workflow artifact: nova-clean-0.9.2-screenshots), and the gating uninstall cleanliness check."
           gh release create $tag --title "NOVA Clean $tag" --notes $notes $assets
           if ($LASTEXITCODE -ne 0) {
             gh release upload $tag $assets --clobber
