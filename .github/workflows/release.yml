@@ -946,7 +946,13 @@ jobs:
           # once and the listener reconciled up after healing; Phase C
           # proves the owner's own later off choice is never re-flipped.
           $dataDir = Join-Path $env:ProgramData "NovaClean"
-          $eventsLog = Join-Path $dataDir "events.jsonl"
+          # Content asserts read the STARTUP TRACE: it is append only
+          # (no rotation, unlike events.jsonl) and it carries every
+          # line this section asserts on — the startup success line
+          # exists ONLY here, and the file healing, the seed restore
+          # and the migration all trace their plain words lines here
+          # as well as to the event log.
+          $traceLog = Join-Path $dataDir "logs\service-startup.log"
           $bundledVersionLine = Get-Content signatures\defs.db | Where-Object { $_ -like "version *" } | Select-Object -First 1
           $bundledVersion = $bundledVersionLine.Substring(8).Trim()
           "Bundled definitions version (repo): $bundledVersion"
@@ -997,7 +1003,7 @@ jobs:
           }
           # ---- Phase A: the DACL wounds heal at startup, and the
           # ---- carried pre migration state is migrated once ----
-          $logCountBefore = (Get-Content $eventsLog).Count
+          $logCountBefore = (Get-Content $traceLog).Count
           Stop-Service NovaCleanService -Force
           (Get-Service NovaCleanService).WaitForStatus('Stopped', '00:01:30')
           Seed-CarriedState $false $true $true
@@ -1006,11 +1012,11 @@ jobs:
           "Wounds applied (owner only DACLs on agent-token.txt and definitions\defs.db; folders untouched). Restarting the service..."
           Start-Service NovaCleanService
           (Get-Service NovaCleanService).WaitForStatus('Running', '00:03:30')
-          $newLines = (Get-Content $eventsLog | Select-Object -Skip $logCountBefore) -join "`n"
-          if ($newLines -notmatch "startup succeeded") { throw "WOUND HEAL: the service did not report a successful startup after the file wounds" }
+          $newLines = (Get-Content $traceLog | Select-Object -Skip $logCountBefore) -join "`n"
+          if ($newLines -notmatch "Service startup succeeded") { throw "WOUND HEAL: the service did not report a successful startup after the file wounds" }
           if ($newLines -match "AGENT TOKEN STORE FAILED") { throw "WOUND HEAL: the token store still reports FAILED after the wound restart" }
-          if ($newLines -notmatch [regex]::Escape("DATA DIR FILE REPAIRED: agent-token.txt")) { throw "WOUND HEAL: no file repair line for agent-token.txt in the new event log entries" }
-          if (-not $newLines.Contains("DATA DIR FILE REPAIRED: definitions")) { throw "WOUND HEAL: no file repair line for the definitions package in the new event log entries" }
+          if ($newLines -notmatch [regex]::Escape("DATA DIR FILE REPAIRED: agent-token.txt")) { throw "WOUND HEAL: no file repair line for agent-token.txt in the new startup trace entries" }
+          if (-not $newLines.Contains("DATA DIR FILE REPAIRED: definitions")) { throw "WOUND HEAL: no file repair line for the definitions package in the new startup trace entries" }
           if ($newLines -notmatch "AGENT ACCESS MIGRATION") { throw "MIGRATION: the one time Agent Access migration did not run on the seeded pre migration state" }
           $payloadA = Read-StatePayload
           if ($payloadA.settings.agentAccessEnabled -ne $true) { throw "MIGRATION: the saved state does not read Agent Access on after the migration" }
@@ -1032,10 +1038,10 @@ jobs:
           (Get-Service NovaCleanService).WaitForStatus('Stopped', '00:01:30')
           if (Test-Path $prevPath) { Remove-Item $prevPath -Force }
           [System.IO.File]::WriteAllBytes($defsPath, [System.Text.Encoding]::UTF8.GetBytes("garbage - not a definitions package"))
-          $logCountBeforeB = (Get-Content $eventsLog).Count
+          $logCountBeforeB = (Get-Content $traceLog).Count
           Start-Service NovaCleanService
           (Get-Service NovaCleanService).WaitForStatus('Running', '00:03:30')
-          $newLinesB = (Get-Content $eventsLog | Select-Object -Skip $logCountBeforeB) -join "`n"
+          $newLinesB = (Get-Content $traceLog | Select-Object -Skip $logCountBeforeB) -join "`n"
           if ($newLinesB -notmatch "DEFINITIONS RESTORED") { throw "SEED RESTORE: no DEFINITIONS RESTORED line after restarting with a corrupted defs.db" }
           if ($newLinesB -match "AGENT ACCESS MIGRATION") { throw "MIGRATION: the migration ran a second time on the seed restore restart" }
           $rb = Invoke-AgentSessionOnly "nc-092-seed.json"
@@ -1055,10 +1061,10 @@ jobs:
           Stop-Service NovaCleanService -Force
           (Get-Service NovaCleanService).WaitForStatus('Stopped', '00:01:30')
           Seed-CarriedState $false $false $false
-          $logCountBeforeC = (Get-Content $eventsLog).Count
+          $logCountBeforeC = (Get-Content $traceLog).Count
           Start-Service NovaCleanService
           (Get-Service NovaCleanService).WaitForStatus('Running', '00:03:30')
-          $newLinesC = (Get-Content $eventsLog | Select-Object -Skip $logCountBeforeC) -join "`n"
+          $newLinesC = (Get-Content $traceLog | Select-Object -Skip $logCountBeforeC) -join "`n"
           if ($newLinesC -match "AGENT ACCESS MIGRATION") { throw "MIGRATION: the migration re ran over the owner's own Agent Access choice" }
           $payloadC = Read-StatePayload
           if ($payloadC.settings.agentAccessEnabled -ne $false) { throw "MIGRATION: the owner's off choice did not survive the restart (something re flipped it)" }
