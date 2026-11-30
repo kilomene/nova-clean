@@ -262,6 +262,10 @@ public sealed class ScanStatusResult
     public string Mode { get; set; } = "";
     public long FilesScanned { get; set; }
     public long FilesTotal { get; set; } // 0 when the total is not known yet
+    /// <summary>v0.9.2: the measured scan rate in files per second, computed by the service from real progress samples over a rolling window. Null while the rate cannot be computed yet (the scan just started, or the count has not moved) — never a fabricated figure; the UI says the rate is still being measured.</summary>
+    public double? ScanRateFilesPerSecond { get; set; }
+    /// <summary>v0.9.2: estimated seconds remaining, derived from the measured rate and the remaining file count. Null when the rate or the total is not known yet. Always an estimate, and labelled as one in the UI.</summary>
+    public double? ScanEtaSeconds { get; set; }
     public string CurrentPath { get; set; } = "";
     public DateTimeOffset? StartedAtUtc { get; set; }
     public DateTimeOffset? FinishedAtUtc { get; set; }
