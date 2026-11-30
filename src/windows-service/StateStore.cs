@@ -32,6 +32,9 @@ public sealed class StateStore
     private readonly object _lock = new object();
     private ServiceState _state;
 
+    /// <summary>True when the state was loaded from an existing state.json that passed integrity verification (false on a first run and on a degraded load).</summary>
+    private bool _loadedFromExistingFile;
+
     /// <summary>True when state.json failed integrity verification or parsing at load.</summary>
     public bool LoadDegraded { get; private set; }
 
@@ -78,6 +81,7 @@ public sealed class StateStore
             if (loaded == null)
                 return Degraded("state.json payload could not be deserialized.");
             loaded.Settings ??= new SettingsDto();
+            _loadedFromExistingFile = true;
             return loaded;
         }
         catch (Exception ex)
@@ -137,6 +141,47 @@ public sealed class StateStore
         set { lock (_lock) { _state.AgentKillSwitchEngaged = value; SaveLocked(); } }
     }
 
+    /// <summary>Whether the v0.9.2 one time Agent Access migration has been applied (or ruled unnecessary) on this data directory.</summary>
+    public bool AgentAccessAutoMigrationApplied
+    {
+        get { lock (_lock) { return _state.AgentAccessAutoMigrationApplied; } }
+    }
+
+    /// <summary>
+    /// v0.9.2 ONE TIME upgrade migration (owner's standing order,
+    /// repeated 2026-11-30: Agent Access connects automatically). The
+    /// v0.9.1 default-on flip only covered FRESH state; an install that
+    /// upgraded over a state.json written earlier (on the owner's Dell,
+    /// values saved in the v0.9.0 broken-save era that he never truly
+    /// chose) kept Agent Access off and the kill switch engaged
+    /// forever. When the stored state was loaded cleanly from an
+    /// existing file and the migration marker is absent, this applies
+    /// the owner's order to the carried state ONCE: Agent Access on,
+    /// kill switch disengaged, persisted through the normal integrity
+    /// wrapped save, marker stamped in the same save. It can never run
+    /// twice: the marker lives inside the integrity wrapped payload.
+    /// A fresh install (no state file: the v0.9.1 defaults already
+    /// apply) and a degraded load (contents refused on integrity
+    /// grounds; the fail-safe stands until the owner re-configures)
+    /// are NOT flipped — the marker is stamped in memory only, so the
+    /// first owner save persists it and no later start can flip the
+    /// owner's own choices either. Returns true only when the carried
+    /// state was actually migrated and saved.
+    /// </summary>
+    public bool ApplyAgentAccessAutoMigration()
+    {
+        lock (_lock)
+        {
+            if (_state.AgentAccessAutoMigrationApplied) return false;
+            _state.AgentAccessAutoMigrationApplied = true;
+            if (LoadDegraded || !_loadedFromExistingFile) return false;
+            _state.Settings.AgentAccessEnabled = true;
+            _state.AgentKillSwitchEngaged = false;
+            SaveLocked();
+            return true;
+        }
+    }
+
     private void SaveLocked()
     {
         string payloadJson = JsonSerializer.Serialize(_state, JsonOptions.Default);
@@ -186,4 +231,6 @@ public sealed class ServiceState
     };
     public DateTimeOffset? LastScheduledScanDate { get; set; }
     public bool AgentKillSwitchEngaged { get; set; }
+    /// <summary>v0.9.2: marker for the ONE TIME Agent Access carried state migration (see StateStore.ApplyAgentAccessAutoMigration). Absent (false) in every state file written before v0.9.2; stamped true by the migration itself, or in memory on fresh installs and degraded loads so the first save persists it. Once true, nothing may flip the owner's Agent Access switches on his behalf again.</summary>
+    public bool AgentAccessAutoMigrationApplied { get; set; }
 }
