@@ -946,7 +946,7 @@ jobs:
           # once and the listener reconciled up after healing; Phase C
           # proves the owner's own later off choice is never re-flipped.
           $dataDir = Join-Path $env:ProgramData "NovaClean"
-          $eventsLog = Join-Path $dataDir "logs\events.jsonl"
+          $eventsLog = Join-Path $dataDir "events.jsonl"
           $bundledVersionLine = Get-Content signatures\defs.db | Where-Object { $_ -like "version *" } | Select-Object -First 1
           $bundledVersion = $bundledVersionLine.Substring(8).Trim()
           "Bundled definitions version (repo): $bundledVersion"
