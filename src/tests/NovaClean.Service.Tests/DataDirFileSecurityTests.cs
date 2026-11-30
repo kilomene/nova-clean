@@ -207,10 +207,11 @@ public class DataDirFileSecurityTests
         // A transient sharing lock is NOT unreadability: the file must
         // be reported as locked and left completely untouched — no
         // repair, no forensic move, no pairing reset.
-        using var held = new FileStream(tokenPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         var reports = new List<string>();
-        DataDirSecurity.EnsureFilePolicy(dataDir, reports.Add);
-
+        using (var held = new FileStream(tokenPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            DataDirSecurity.EnsureFilePolicy(dataDir, reports.Add);
+        }
         Assert.Contains(reports, r => r.Contains("agent-token.txt") && r.Contains("locked by another process"));
         Assert.DoesNotContain(reports, r => r.Contains("Pairing was reset"));
         Assert.Equal("live-token-content", File.ReadAllText(tokenPath));
