@@ -314,6 +314,21 @@ public class EngineBridge : IDisposable
     }
 
     /// <summary>
+    /// Drops the serve session (so the next engine call reloads the
+    /// definitions from disk) and invalidates the definitions-info
+    /// cache. Used after the definitions store changed outside the
+    /// apply path — v0.9.2's startup seed restore — so the next
+    /// DefinitionsInfo read is a fresh engine verification of what is
+    /// actually on disk now.
+    /// </summary>
+    public void RefreshDefinitionsStatus()
+    {
+        if (!Available) return;
+        BreakServeSession(keepBrokenFlag: false);
+        lock (_defsLock) { _defsInfoAt = DateTimeOffset.MinValue; }
+    }
+
+    /// <summary>
     /// Phase 5: asks the engine's remediation brain (remediation.rs, over
     /// the persistent serve session) to build a TRACE MAP + ordered PLAN
     /// from a platform snapshot the service collected from Windows. The
