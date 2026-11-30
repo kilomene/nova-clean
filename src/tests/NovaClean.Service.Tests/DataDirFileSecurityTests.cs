@@ -110,6 +110,18 @@ public class DataDirFileSecurityTests
             Assert.Contains(name, DataDirSecurity.PolicyRootFiles);
     }
 
+    [Fact]
+    public void EnableSecurityPrivileges_IsIdempotent_AndNeverThrows()
+    {
+        // The passes enable LocalSystem's take ownership and security
+        // privileges before repairing (disabled in the token until
+        // enabled — the first SMOKE 5.6 gate run proved the repair has
+        // no reach without this). From a test process the call must be
+        // a harmless no-op-or-enable, safe to make repeatedly.
+        DataDirSecurity.EnableSecurityPrivileges();
+        DataDirSecurity.EnableSecurityPrivileges();
+    }
+
     // ---- the healing pass (on disk, folder policy first) ----
 
     private static SecurityIdentifier CurrentUserSid() =>
