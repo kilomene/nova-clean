@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 
@@ -187,8 +188,89 @@ public static class DataDirSecurity
     /// Returns false (with <paramref name="reason"/>) if any directory cannot
     /// be brought into policy — the caller must fail securely.
     /// </summary>
+    // =====================================================================
+    // Token privileges (v0.9.2, learned from the first SMOKE 5.6 gate
+    // run): LocalSystem HOLDS SeTakeOwnershipPrivilege and
+    // SeSecurityPrivilege, but both are DISABLED in the service token
+    // until something enables them — takeown.exe and icacls enable
+    // them internally, which is why the installer's repair steps could
+    // fix the owner's machine while the service, facing the same owner
+    // only DACL, could not even READ the wounded file's permissions,
+    // let alone repair them or move the file aside. Enabling them is
+    // part of running as LocalSystem with repair duties: the security
+    // privilege grants reading a DACL the caller has no ACE in, and
+    // take ownership grants setting a new owner regardless of the
+    // DACL. Nothing about the POLICY changes; this only gives the
+    // repair the reach the operating system already assigns to the
+    // account. Best effort and attempted once per process: whatever
+    // still fails afterwards is reported honestly by the heal passes.
+    // =====================================================================
+
+    private const uint TokenAdjustPrivileges = 0x0020;
+    private const uint TokenQuery = 0x0008;
+    private const uint SePrivilegeEnabled = 0x00000002;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Luid
+    {
+        public uint LowPart;
+        public int HighPart;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TokenPrivileges
+    {
+        public uint PrivilegeCount;
+        public Luid Luid;
+        public uint Attributes;
+    }
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool LookupPrivilegeValue(string? systemName, string name, out Luid luid);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool AdjustTokenPrivileges(IntPtr tokenHandle, bool disableAllPrivileges, ref TokenPrivileges newState, int bufferLength, IntPtr previousState, IntPtr returnLength);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    private static bool _privilegesAttempted;
+    private static readonly object _privilegeLock = new object();
+
+    /// <summary>Enables SeTakeOwnershipPrivilege and SeSecurityPrivilege on the current process token (see the section remarks). Attempted once per process; never throws.</summary>
+    internal static void EnableSecurityPrivileges()
+    {
+        lock (_privilegeLock)
+        {
+            if (_privilegesAttempted) return;
+            _privilegesAttempted = true;
+            try
+            {
+                if (!OpenProcessToken(GetCurrentProcess(), TokenAdjustPrivileges | TokenQuery, out IntPtr token)) return;
+                try
+                {
+                    foreach (string name in new[] { "SeTakeOwnershipPrivilege", "SeSecurityPrivilege" })
+                    {
+                        if (!LookupPrivilegeValue(null, name, out Luid luid)) continue;
+                        var privileges = new TokenPrivileges { PrivilegeCount = 1, Luid = luid, Attributes = SePrivilegeEnabled };
+                        AdjustTokenPrivileges(token, false, ref privileges, 0, IntPtr.Zero, IntPtr.Zero);
+                    }
+                }
+                finally { CloseHandle(token); }
+            }
+            catch (Exception) { /* best effort — the heal passes report whatever still fails */ }
+        }
+    }
+
     public static bool EnsurePolicy(string dataDir, out string reason)
     {
+        EnableSecurityPrivileges();
         var targets = new List<(string Path, bool IsLogs)>
         {
             (dataDir, false)
@@ -356,8 +438,9 @@ public static class DataDirSecurity
     /// rule removed, inheritance re-enabled, so the file takes its
     /// (already policy-locked) parent folder's permissions. When even
     /// that is refused — a DACL that shuts SYSTEM out of changing it —
-    /// ownership is taken first (LocalSystem holds take-ownership
-    /// privilege; the takeown step an administrator would run), then
+    /// ownership is taken first (the takeown step an administrator
+    /// would run; the passes enable LocalSystem's take ownership and
+    /// security privileges first, see EnableSecurityPrivileges), then
     /// the reset is retried. When even READING the DACL is refused,
     /// ownership is set blind, from a fresh descriptor carrying only
     /// the new owner. Throws when every path fails.
@@ -464,6 +547,7 @@ public static class DataDirSecurity
     /// </summary>
     public static void EnsureFilePolicy(string dataDir, Action<string> report)
     {
+        EnableSecurityPrivileges();
         foreach (FileTarget target in FileTargets(dataDir))
         {
             try { HealOneFile(target, report); }
