@@ -52,8 +52,59 @@ public sealed class ServiceCore
     {
         DataDir = dataDir;
         Directory.CreateDirectory(dataDir);
+        // v0.9.2: data-directory self healing runs FIRST, before any
+        // component that consumes the healed files is constructed —
+        // folders (the P1-002 policy, previously enforced in StartCore),
+        // then the FILES inside them (EnsureFilePolicy). v0.9.1 proved
+        // the gap on the owner's Dell: the folders were fully in policy
+        // while agent-token.txt and definitions\defs.db carried file
+        // DACLs that shut LocalSystem out, so the token store reported
+        // FAILED and the engine reported its definitions "invalid" —
+        // file-level wounds a folder-only check could neither see nor
+        // heal, discovered by the owner on his Dashboard. Healing
+        // reports go to the startup trace immediately and are flushed
+        // into the event log as soon as it exists (below).
+        var healLogLines = new List<string>();
+        OwnerSid = DataDirSecurity.ReadOwnerSid(DataDir);
+        DataDirSecure = DataDirSecurity.EnsurePolicy(DataDir, out string aclReason);
+        if (!DataDirSecure)
+        {
+            DataDirSecurityError = aclReason;
+            TraceStartup("DATA DIR ACL POLICY FAILED: " + aclReason);
+            healLogLines.Add("SECURITY: data directory ACL policy check FAILED for " + DataDir +
+                ": " + aclReason + ". Agent API listener and tunnel will NOT start. Local IPC and scanning continue.");
+        }
+        var fileHealLines = new List<string>();
+        DataDirSecurity.EnsureFilePolicy(DataDir, fileHealLines.Add);
+        foreach (string line in fileHealLines)
+        {
+            TraceStartup(line);
+            healLogLines.Add(line);
+        }
         State = new StateStore(dataDir);
         Log = new EventLog(dataDir);
+        foreach (string line in healLogLines) Log.Append("service", line);
+        // v0.9.2 one time Agent Access carried state migration (owner's
+        // standing order: Agent Access connects automatically). Runs
+        // once per data directory, here — after the state store exists
+        // and before StartCore reconciles the listener and the tunnel
+        // from the settings — and never again (the marker is inside
+        // the integrity wrapped state). See
+        // StateStore.ApplyAgentAccessAutoMigration for the exact rules.
+        {
+            var carriedSettings = State.GetSettings();
+            bool carriedAgentAccess = carriedSettings.AgentAccessEnabled;
+            bool carriedKillSwitch = State.KillSwitchEngaged;
+            if (State.ApplyAgentAccessAutoMigration())
+            {
+                string migrationLine = "AGENT ACCESS MIGRATION: this data directory's saved state predates automatic Agent Access (carried values: Agent Access " +
+                    (carriedAgentAccess ? "on" : "off") + ", kill switch " + (carriedKillSwitch ? "engaged" : "disengaged") +
+                    "). Applying the owner's standing order that Agent Access connects automatically: Agent Access is set on and the kill switch is set disengaged, saved through the normal state path. " +
+                    "This one time migration is now marked applied and will never run again; from here the Agent Access switches answer to the owner alone.";
+                Log.Append("service", migrationLine);
+                TraceStartup(migrationLine);
+            }
+        }
         Quarantine = new QuarantineStore(dataDir);
         Engine = new EngineBridge(dataDir);
         Scans = new ScanManager(Engine, Log, Quarantine, State);
@@ -183,22 +234,22 @@ public sealed class ServiceCore
 
     private void StartCore()
     {
-        // P1-002: validate/repair the data-directory DACL BEFORE anything
-        // network-facing starts. On failure: log loudly, mark health
-        // degraded, and fail securely — the Agent API listener and the
-        // tunnel are NOT started (Reconcile* honor DataDirSecure), while
-        // local IPC and scanning still run.
-        OwnerSid = DataDirSecurity.ReadOwnerSid(DataDir);
-        DataDirSecure = DataDirSecurity.EnsurePolicy(DataDir, out string aclReason);
-        if (!DataDirSecure)
-        {
-            DataDirSecurityError = aclReason;
-            Log.Append("service", "SECURITY: data directory ACL policy check FAILED for " + DataDir +
-                ": " + aclReason + ". Agent API listener and tunnel will NOT start. Local IPC and scanning continue.");
-            TraceStartup("DATA DIR ACL POLICY FAILED: " + aclReason);
-        }
+        // P1-002: the data-directory DACL policy (folders, and since
+        // v0.9.2 the files inside them) was already validated/repaired
+        // in the constructor, before the file consumers were built —
+        // DataDirSecure / DataDirSecurityError carry the verdict, and
+        // the failure was already logged and traced there. On failure
+        // the service fails securely here: the Agent API listener and
+        // the tunnel are NOT started (Reconcile* honor DataDirSecure),
+        // while local IPC and scanning still run.
         Log.Append("service", "NOVA Clean service starting. Engine: " + Engine.State +
             ". Engine path: " + (Engine.ResolvedPath ?? "(not found)") + ".");
+        // v0.9.2: definitions healing — after the file-level repair
+        // above, if the definitions package STILL does not verify
+        // (missing, or content the engine rejects), restore the bundled
+        // seed from the install folder's pristine copy and let the
+        // engine verify the restore before anything reports a state.
+        HealDefinitions();
         // Phase 4 §4: self-protection — verify the product's own files
         // against the integrity baseline (created on first start). A
         // tamper result is logged as a SECURITY event and degrades health;
@@ -230,6 +281,107 @@ public sealed class ServiceCore
         _ipc = new IpcServer(this);
         _ipc.Start();
         Log.Append("service", "NOVA Clean service running. IPC pipe: " + Protocol.PipeName + ".");
+    }
+
+    /// <summary>
+    /// v0.9.2 definitions healing. Runs in StartCore AFTER the
+    /// data-directory file repair (constructor): when the engine still
+    /// reports the installed definitions package "invalid" (it could
+    /// not be read or failed verification) or "missing", the bundled
+    /// seed is restored from the install folder's pristine copy
+    /// ({app}\definitions\defs-seed.db, laid down by the installer on
+    /// every install — never owner data) and the engine is made to
+    /// reload and re-verify it. Only a verified state afterwards is
+    /// reported as healed; when no bundled copy exists, or the restore
+    /// still does not verify, the honest invalid/missing state stands
+    /// and the log says exactly that. A verified-but-expired package is
+    /// a working set and is left alone. Never throws.
+    /// </summary>
+    private void HealDefinitions()
+    {
+        if (!Engine.Available) return;
+        string state;
+        try { state = Engine.DefinitionsInfo.State; }
+        catch (Exception) { return; }
+        if (state != "invalid" && state != "missing") return;
+        string? seed = BundledSeedDefinitionsPath();
+        if (seed == null)
+        {
+            Log.Append("service", "Definitions: the installed definitions package reports '" + state +
+                "' and no bundled seed copy (defs-seed.db) exists in the install folder to restore from. " +
+                "The state stands as reported; protection continues on the engine's built-in rules.");
+            TraceStartup("DEFINITIONS NOT RESTORED: state " + state + "; no bundled seed copy in the install folder.");
+            return;
+        }
+        string dest = Path.Combine(DataDir, "definitions", "defs.db");
+        if (!TryRestoreSeedFile(dest, seed, out string restoreError))
+        {
+            Log.Append("service", "Definitions: the installed package reports '" + state +
+                "' and restoring the bundled seed from " + seed + " failed: " + restoreError +
+                ". The state stands as reported.");
+            TraceStartup("DEFINITIONS NOT RESTORED: state " + state + "; seed restore failed: " + restoreError);
+            return;
+        }
+        Engine.RefreshDefinitionsStatus();
+        var after = Engine.DefinitionsInfo;
+        if (after.State is "current" or "expired" or "recovered-previous")
+        {
+            Log.Append("service", "Definitions: the installed package reported '" + state +
+                "', so the bundled seed package was restored from the install folder and the engine verified it (state " +
+                after.State + ", version " + after.Version + ", " + after.TotalRules + " rules).");
+            TraceStartup("DEFINITIONS RESTORED: state was " + state + "; bundled seed restored and verified by the engine (" +
+                after.State + ", version " + after.Version + ").");
+        }
+        else
+        {
+            Log.Append("service", "Definitions: the bundled seed was restored from the install folder, but the engine still reports '" +
+                after.State + "' (" + after.Detail + "). The state stands as reported.");
+            TraceStartup("DEFINITIONS NOT RESTORED: seed restored but the engine still reports " + after.State + ".");
+        }
+    }
+
+    /// <summary>
+    /// The install folder's pristine bundled-seed copy: {app}\definitions\
+    /// defs-seed.db. The service binary lives in {app}\service, so the
+    /// app root is its parent; a copy beside the service is accepted as
+    /// a fallback. Null when no copy exists.
+    /// </summary>
+    private string? BundledSeedDefinitionsPath()
+    {
+        string appRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
+        string[] candidates =
+        {
+            Path.Combine(appRoot, "definitions", "defs-seed.db"),
+            Path.Combine(AppContext.BaseDirectory, "definitions", "defs-seed.db")
+        };
+        foreach (string candidate in candidates)
+            if (File.Exists(candidate)) return candidate;
+        return null;
+    }
+
+    /// <summary>
+    /// Replaces the data-dir definitions package with the bundled seed
+    /// copy. The destination is deleted first and the seed copied in
+    /// fresh, so the restored file is a NEW file that inherits the
+    /// (policy-locked) definitions folder's permissions — a wounded
+    /// destination DACL never survives a restore. Pure file mechanics
+    /// (no engine contact), so it is unit-testable as-is.
+    /// </summary>
+    internal static bool TryRestoreSeedFile(string destPath, string seedPath, out string error)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
+            if (File.Exists(destPath)) File.Delete(destPath);
+            File.Copy(seedPath, destPath);
+            error = "";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
     }
 
     public void Stop()
