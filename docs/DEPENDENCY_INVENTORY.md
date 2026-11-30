@@ -21,17 +21,17 @@ every release build.
 
 | Component | Version | Source | License | Arch | Install location | Offline required | Optional | Bundled |
 |---|---|---|---|---|---|---|---|---|
-| NOVA Clean Desktop (WPF UI) | 0.9.1 | This repo, `src/desktop-ui` | MIT | win-x64 | `{app}\` | Yes | No | Yes |
-| NOVA Clean Service | 0.9.1 | This repo, `src/windows-service` | MIT | win-x64 | `{app}\service\` | Yes | No | Yes |
-| NOVA Clean IPC contract library | 0.9.1 | This repo, `src/ipc` | MIT | AnyCPU | `{app}\` + `{app}\service\` | Yes | No | Yes |
-| NOVA Clean detection engine (Rust, **std-only, zero external crates**) | 0.9.1 | This repo, `src/engine` | MIT | win-x64 | `{app}\service\engine\` | Yes | No | Yes |
-| NOVA Clean Recovery CLI | 0.9.1 | This repo, `src/recovery-cli` | MIT | win-x64 | `{app}\recovery\` | Yes | No | Yes |
+| NOVA Clean Desktop (WPF UI) | 0.9.2 | This repo, `src/desktop-ui` | MIT | win-x64 | `{app}\` | Yes | No | Yes |
+| NOVA Clean Service | 0.9.2 | This repo, `src/windows-service` | MIT | win-x64 | `{app}\service\` | Yes | No | Yes |
+| NOVA Clean IPC contract library | 0.9.2 | This repo, `src/ipc` | MIT | AnyCPU | `{app}\` + `{app}\service\` | Yes | No | Yes |
+| NOVA Clean detection engine (Rust, **std-only, zero external crates**) | 0.9.2 | This repo, `src/engine` | MIT | win-x64 | `{app}\service\engine\` | Yes | No | Yes |
+| NOVA Clean Recovery CLI | 0.9.2 | This repo, `src/recovery-cli` | MIT | win-x64 | `{app}\recovery\` | Yes | No | Yes |
 | Microsoft .NET Runtime 8.0 (self-contained) | 8.0.x* | github.com/dotnet/runtime | MIT | win-x64 | `{app}\` + `{app}\service\` (alongside each app; no system runtime needed) | Yes | No | Yes |
 | Microsoft Windows Desktop Runtime 8.0 (WPF) | 8.0.x* | github.com/dotnet/wpf | MIT (source); .NET Library License (binary terms) | win-x64 | `{app}\` | Yes | No | Yes |
-| Detection definitions — bundled seed (Ed25519-signed) | 2026.11.29 (counter 1) | This repo, `signatures/defs.db` — authored rules only (EICAR pattern + five synthetic self-authored families) | MIT | data | `%ProgramData%\NovaClean\definitions\defs.db` (install-only-if-absent) | Yes | No | Yes |
+| Detection definitions — bundled seed (Ed25519-signed) | 2026.11.29 (counter 1) | This repo, `signatures/defs.db` — authored rules only (EICAR pattern + five synthetic self-authored families) | MIT | data | `%ProgramData%\NovaClean\definitions\defs.db` (install-only-if-absent); pristine restore copy at `{app}\definitions\defs-seed.db` (refreshed every install) | Yes | No | Yes |
 | Definitions verification public key (Ed25519) | release key 1 | Compiled into the engine (`src/engine/src/defdb.rs`) | MIT | data | inside the engine binary | Yes | No | Yes |
 | cloudflared (official release binary, signed by Cloudflare, Inc.) | 2026.11.2 | github.com/cloudflare/cloudflared release asset `cloudflared-windows-amd64.exe` | Apache-2.0 | win-x64 | `{app}\service\cloudflared\` (+ `cloudflared.sha256` manifest) | No (tunnel only) | **Yes** (component, default on) | Yes |
-| Offline documentation set | 0.9.1 | This repo, `docs/` | MIT | text | `{app}\docs\`, `{app}\README-INSTALL.txt` | Yes | No | Yes |
+| Offline documentation set | 0.9.2 | This repo, `docs/` | MIT | text | `{app}\docs\`, `{app}\README-INSTALL.txt` | Yes | No | Yes |
 | Inno Setup 6 | 6.x | jrsoftware.org — **build-time only** | Inno Setup License | — | not a product component; the setup stub is embedded per its license | No | No | No |
 | Test-only NuGet: Microsoft.NET.Test.Sdk 17.11.1, xunit 2.9.2, xunit.runner.visualstudio 2.8.2 | as listed | nuget.org | MIT / Apache-2.0 | any | **never installed** — CI test projects only | No | No | No |
 | EICAR test file | standard | eicar.org | public test fixture | data | **never installed** — transient CI fixtures only | No | No | No |
