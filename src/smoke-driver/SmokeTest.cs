@@ -199,6 +199,11 @@ public static class SmokeTest
         /// <summary>The service checked the online definitions source BY ITSELF after the restart (the loopback mock was fetched with no manual updates.check call, and the service's event log carries the auto-check line).</summary>
         public bool OwnerAutoCheckOk { get; set; }
         public string OwnerAutoCheckDetail { get; set; } = "";
+        // ---- v0.9.2 upgrade-shaped file-wound section (SMOKE 5.6/6) ----
+        /// <summary>The agent token store's health as reported by the service's agent status (populated in --agent-session-only runs, where agent status is fetched): after the v0.9.2 startup file healing this must be true even when agent-token.txt was wounded with an owner-only DACL before the restart.</summary>
+        public bool? TokenStoreHealthy { get; set; }
+        /// <summary>The token store's reported error while unhealthy (null when healthy).</summary>
+        public string? TokenStoreError { get; set; }
         // ---- Phase 8: release-qualification security proofs ----
         public bool Phase8Performed { get; set; }
         /// <summary>An unknown command sent over the real IPC pipe was refused with errorCode unknown_command (dispatch fails closed).</summary>
@@ -950,7 +955,13 @@ public static class SmokeTest
                     " state=" + agentStatus.TunnelState + " detail=" + agentStatus.TunnelDetail;
                 result.TunnelFixtureRead = configOnDisk &&
                     !agentStatus.TunnelDetail.Contains("No tunnel config found");
-                Progress("agent-session-only: tunnelFixtureRead=" + result.TunnelFixtureRead);
+                // v0.9.2: the token store's reported health rides along
+                // so the upgrade-shaped file-wound section (SMOKE 5.6/6)
+                // can assert the startup file healing healed the store.
+                result.TokenStoreHealthy = agentStatus.TokenStoreHealthy;
+                result.TokenStoreError = agentStatus.TokenStoreError;
+                Progress("agent-session-only: tunnelFixtureRead=" + result.TunnelFixtureRead +
+                    " tokenStoreHealthy=" + result.TokenStoreHealthy);
             }
             catch (Exception ex) { result.TunnelFixtureDetail = "agent status failed: " + ex.Message; }
 
