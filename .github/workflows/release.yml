@@ -974,9 +974,19 @@ jobs:
             (Get-Service NovaCleanService).WaitForStatus('Running', '00:03:30')
           }
           function Invoke-AgentSessionOnly([string]$outName, [switch]$TolerateFailure) {
-            $out = Join-Path $env:TEMP $outName
+            # The SMOKE 5.5 proven invocation shape: the staged driver
+            # EXE next to the installed app, --smoke-out for the result
+            # path (the driver's own flag; an earlier shape of this
+            # helper invented --out over dotnet run and the driver
+            # silently wrote its default path instead).
+            $app = Join-Path $env:ProgramFiles "NovaClean"
+            $exe = Join-Path $app "NovaClean.SmokeDriver.exe"
+            if (-not (Test-Path $exe)) { throw "Smoke driver not staged next to the installed app (SMOKE 4.5/6 staging missing)" }
+            $out = Join-Path $dataDir "logs\$outName"
             if (Test-Path $out) { Remove-Item $out -Force }
-            $p = Start-Process dotnet -ArgumentList @("run", "--project", "src\smoke-driver", "-c", "Release", "--", "--agent-session-only", "--data-dir", $dataDir, "--out", $out) -Wait -PassThru -NoNewWindow
+            $p = Start-Process $exe -ArgumentList @("--agent-session-only", "--smoke-out", $out) -PassThru
+            if (-not $p.WaitForExit(600000)) { $p.Kill(); throw "agent-session-only run ($outName) did not exit within 600s" }
+            if (-not (Test-Path $out)) { throw "agent-session-only result was not written ($outName)" }
             if ($p.ExitCode -ne 0 -and -not $TolerateFailure) { throw "agent-session-only run ($outName) exit code $($p.ExitCode)" }
             return Get-Content $out -Raw | ConvertFrom-Json
           }
