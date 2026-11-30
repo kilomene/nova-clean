@@ -54,7 +54,7 @@
 ; KEPT by default; removal is offered as an explicit owner choice (see [Code]).
 
 #define MyAppName "NOVA Clean"
-#define MyAppVersion "0.9.1"
+#define MyAppVersion "0.9.2"
 #define MyAppPublisher "Nova Inc"
 #define MyAppExeName "NovaClean.exe"
 #define MyServiceExeName "NovaCleanService.exe"
@@ -121,6 +121,15 @@ Source: "README-INSTALL.txt"; DestDir: "{app}"; Flags: ignoreversion
 ; upgrade must never clobber a NEWER package the owner has since applied
 ; (activation is counter-monotonic; the bundled seed is counter 1).
 Source: "..\..\signatures\defs.db"; DestDir: "{commonappdata}\NovaClean\definitions"; DestName: "defs.db"; Flags: onlyifdoesntexist
+; v0.9.2: a PRISTINE copy of the same bundled seed, kept in the APP
+; folder (never in the data dir — the data-dir copy is the only active
+; store). If the data dir's defs.db is missing or fails the engine's
+; verification at service startup (its permissions or its contents
+; damaged outside the product — the owner's v0.9.1 morning), the
+; service restores from this copy and has the engine verify the
+; restore. Refreshed on every install/upgrade (ignoreversion): it is
+; the installer's own reference copy, not owner data.
+Source: "..\..\signatures\defs.db"; DestDir: "{app}\definitions"; DestName: "defs-seed.db"; Flags: ignoreversion
 ; v0.9.1 (owner's installation law): tunnel files are placed by the
 ; INSTALLER, never by hand. When a folder named "tunnel" sits beside
 ; the installer exe holding config.yml + the tunnel credentials file,
@@ -200,6 +209,10 @@ Type: filesandordirs; Name: "{commonappdata}\NovaClean\state.json"
 Type: filesandordirs; Name: "{commonappdata}\NovaClean\events.jsonl"
 Type: filesandordirs; Name: "{commonappdata}\NovaClean\agent-audit.jsonl"
 Type: filesandordirs; Name: "{commonappdata}\NovaClean\agent-token.txt"
+; v0.9.2: forensic copies of an unreadable token file, moved aside by
+; the service's startup file healing (never silently destroyed at
+; heal time — but they must not outlive the product either).
+Type: files; Name: "{commonappdata}\NovaClean\agent-token.txt.unreadable-*"
 Type: filesandordirs; Name: "{commonappdata}\NovaClean\quarantine-index.json"
 ; Phase 6 §4: the uninstall contract now covers EVERY root-level file the
 ; service creates — the six below were previously left behind (the first
