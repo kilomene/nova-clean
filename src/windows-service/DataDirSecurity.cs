@@ -225,4 +225,356 @@ public static class DataDirSecurity
         reason = "";
         return true;
     }
+
+    // =====================================================================
+    // v0.9.2: FILE-level policy — data directory self healing.
+    //
+    // The folder policy above never looked at the FILES inside the
+    // folders. On the owner's Dell (v0.9.1) the service ran with the
+    // folders fully in policy while agent-token.txt and
+    // definitions\defs.db carried file DACLs from a morning of manual
+    // permission repair (takeown + recursive icacls) that shut
+    // LocalSystem out: the token store reported FAILED (pairing dead)
+    // and the engine could not read its definitions package and
+    // reported it "invalid" — two file-level wounds the folder policy
+    // could neither see nor heal. EnsureFilePolicy closes that gap at
+    // startup, BEFORE the components that consume the files initialize:
+    // every service-owned file is checked against the file policy and
+    // for actual openability, deviations are repaired (as LocalSystem,
+    // the same philosophy as EnsurePolicy), and every repair is
+    // reported in plain words through the caller's report callback.
+    //
+    // FILE POLICY (exact): a service-owned file is compliant when its
+    // DACL is NOT protected (the file inherits its locked parent
+    // folder's DACL — the expected shape once folders are in policy)
+    // and its effective Allow set is exactly SYSTEM FullControl +
+    // Administrators FullControl + the file owner's FullControl (the
+    // materialized CREATOR OWNER entry — the folder policy preserves
+    // the data folder owner's access, so files born in those folders
+    // legitimately carry it; the folder check applies the same
+    // recognition). Anything else — a severed (protected) DACL, a
+    // missing SYSTEM/Administrators entry, or an Allow ACE for anyone
+    // else (a broad principal above all) — is a deviation.
+    // =====================================================================
+
+    /// <summary>
+    /// Service-owned files in the data-dir ROOT covered by the file
+    /// policy. This is the Phase 6 uninstall-contract inventory (the
+    /// root-level files the service creates), re-verified against the
+    /// code: state (StateStore), events (EventLog), agent audit
+    /// (AgentAuditLog), agent token (AgentTokenStore), quarantine
+    /// index + journal (QuarantineStore), incidents (RansomwareGuard),
+    /// integrity baseline (SelfProtection), recovery state
+    /// (RemediationService), the shared state-integrity key
+    /// (StateStore/SelfProtection), the installer-recorded owner SID,
+    /// the scan checkpoint (ScanManager) and the monitor state
+    /// (UserModeMonitor).
+    /// </summary>
+    public static readonly string[] PolicyRootFiles =
+    {
+        "agent-token.txt", "agent-audit.jsonl", "owner.sid", "state.json",
+        "state-integrity.key", "events.jsonl", "quarantine-index.json",
+        "quarantine-journal.jsonl", "protection-incidents.jsonl",
+        "integrity-baseline.json", "recovery-state.json",
+        "scan-checkpoint.json", "monitor-state.json"
+    };
+
+    /// <summary>The agent token file name (data-dir root).</summary>
+    public const string TokenFileName = "agent-token.txt";
+
+    /// <summary>
+    /// True when a file's DACL matches the file policy exactly (see the
+    /// section remarks): inheritance enabled, SYSTEM + Administrators
+    /// FullControl present in the effective set, and no other Allow ACE
+    /// — except the file owner's FullControl (the materialized CREATOR
+    /// OWNER entry the folder policy itself produces). Pure: compares
+    /// the descriptor only, touches nothing on disk.
+    /// </summary>
+    public static bool IsFilePolicyCompliant(FileSecurity security, out string reason)
+    {
+        if (security.AreAccessRulesProtected)
+        {
+            reason = "the file's DACL is protected (inheritance severed — the file does not follow its folder's policy)";
+            return false;
+        }
+        SecurityIdentifier? ownerSid = null;
+        try { ownerSid = security.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier; }
+        catch (Exception) { /* an in-memory descriptor may carry no owner */ }
+        bool hasSystem = false, hasAdmins = false;
+        foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+        {
+            if (rule.AccessControlType != AccessControlType.Allow) continue; // deny rules only restrict further; the open probe below is the ground truth for those
+            var sid = (SecurityIdentifier)rule.IdentityReference;
+            FileSystemRights rights = rule.FileSystemRights & ~FileSystemRights.Synchronize;
+            FileSystemRights fullControl = FileSystemRights.FullControl & ~FileSystemRights.Synchronize;
+            if (sid == SystemSid && rights == fullControl) { hasSystem = true; continue; }
+            if (sid == AdministratorsSid && rights == fullControl) { hasAdmins = true; continue; }
+            // The materialized CREATOR OWNER entry — the same
+            // recognition as the folder check (v0.9.1).
+            if (ownerSid != null && sid == ownerSid && rights == fullControl) continue;
+            reason = "unexpected Allow ACE for " + sid.Value + " with rights " + rights +
+                (sid == AuthenticatedUsersSid || sid == EveryoneSid ? " (broad principal)" : "");
+            return false;
+        }
+        if (!hasSystem) { reason = "SYSTEM FullControl ACE missing from the file's effective permissions"; return false; }
+        if (!hasAdmins) { reason = "Administrators FullControl ACE missing from the file's effective permissions"; return false; }
+        reason = "";
+        return true;
+    }
+
+    private enum FileProbe { Ok, AccessDenied, SharingViolation, Error }
+
+    /// <summary>
+    /// Opens the file the way its consumer needs and reports HOW it
+    /// failed when it fails. The distinction matters: AccessDenied is a
+    /// permissions wound (repairable, and for the token file the
+    /// recreate path); a sharing violation means another process holds
+    /// the file right now — a transient lock is NOT unreadability and
+    /// must never trigger a repair or a recreate.
+    /// </summary>
+    private static FileProbe ProbeFile(string path, FileAccess access, out string detail)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, access, FileShare.ReadWrite);
+            detail = "";
+            return FileProbe.Ok;
+        }
+        catch (UnauthorizedAccessException ex) { detail = ex.Message; return FileProbe.AccessDenied; }
+        catch (IOException ex)
+        {
+            detail = ex.Message;
+            // ERROR_SHARING_VIOLATION (0x80070020) / ERROR_LOCK_VIOLATION (0x80070021).
+            return ex.HResult == unchecked((int)0x80070020) || ex.HResult == unchecked((int)0x80070021)
+                ? FileProbe.SharingViolation : FileProbe.Error;
+        }
+        catch (Exception ex) { detail = ex.Message; return FileProbe.Error; }
+    }
+
+    /// <summary>
+    /// Resets one file's DACL to the inherited shape: every explicit
+    /// rule removed, inheritance re-enabled, so the file takes its
+    /// (already policy-locked) parent folder's permissions. When even
+    /// that is refused — a DACL that shuts SYSTEM out of changing it —
+    /// ownership is taken first (LocalSystem holds take-ownership
+    /// privilege; the takeown step an administrator would run), then
+    /// the reset is retried. When even READING the DACL is refused,
+    /// ownership is set blind, from a fresh descriptor carrying only
+    /// the new owner. Throws when every path fails.
+    /// </summary>
+    private static void RepairFileDacl(string path)
+    {
+        try { StripFileToInherited(path); return; }
+        catch (UnauthorizedAccessException) { /* fall through to take-ownership */ }
+        var info = new FileInfo(path);
+        try
+        {
+            FileSecurity ownerOnly = info.GetAccessControl();
+            ownerOnly.SetOwner(SystemSid);
+            info.SetAccessControl(ownerOnly);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            var blind = new FileSecurity();
+            blind.SetOwner(SystemSid);
+            info.SetAccessControl(blind);
+        }
+        StripFileToInherited(path);
+    }
+
+    private static void StripFileToInherited(string path)
+    {
+        var info = new FileInfo(path);
+        FileSecurity security = info.GetAccessControl();
+        var explicitRules = security.GetAccessRules(true, false, typeof(SecurityIdentifier))
+            .Cast<FileSystemAccessRule>().ToList();
+        foreach (FileSystemAccessRule rule in explicitRules)
+            security.RemoveAccessRule(rule);
+        security.SetAccessRuleProtection(isProtected: false, preserveInheritance: false);
+        info.SetAccessControl(security);
+    }
+
+    /// <summary>One file covered by the startup file healing.</summary>
+    private sealed class FileTarget
+    {
+        public required string Path;
+        /// <summary>Data-dir-relative name used in reports (e.g. "definitions\defs.db").</summary>
+        public required string Name;
+        public required FileAccess Access;
+        public bool IsToken;
+    }
+
+    private static IEnumerable<FileTarget> FileTargets(string dataDir)
+    {
+        foreach (string name in PolicyRootFiles)
+        {
+            yield return new FileTarget
+            {
+                Path = Path.Combine(dataDir, name),
+                Name = name,
+                // owner.sid is only ever READ by the service (the
+                // installer writes it); everything else is read+written.
+                Access = name == OwnerSidFileName ? FileAccess.Read : FileAccess.ReadWrite,
+                IsToken = name == TokenFileName
+            };
+        }
+        // The engine's definitions store: the active package and the
+        // one-step rollback package (defdb.rs names both).
+        yield return new FileTarget { Path = Path.Combine(dataDir, "definitions", "defs.db"), Name = "definitions\\defs.db", Access = FileAccess.ReadWrite };
+        yield return new FileTarget { Path = Path.Combine(dataDir, "definitions", "defs.previous.db"), Name = "definitions\\defs.previous.db", Access = FileAccess.ReadWrite };
+        // The service's own startup trace — the file whose blinding hid
+        // the owner's v0.9.0 failure for an hour (a replace-grant had
+        // left it readable by the owner only).
+        yield return new FileTarget { Path = Path.Combine(dataDir, "logs", "service-startup.log"), Name = "logs\\service-startup.log", Access = FileAccess.ReadWrite };
+        // Quarantine payloads (QuarantineStore's stored objects) and
+        // the tunnel folder's files (the owner's config + credentials
+        // and cloudflared's log): every file present belongs to the
+        // product's locked-folder model — the installer places the
+        // tunnel files BEFORE the folder lock is applied, so they are
+        // born carrying the wider ProgramData permissions the folder
+        // policy exists to replace.
+        string quarantineDir = Path.Combine(dataDir, "quarantine");
+        if (Directory.Exists(quarantineDir))
+            foreach (string file in Directory.GetFiles(quarantineDir))
+                yield return new FileTarget { Path = file, Name = "quarantine\\" + Path.GetFileName(file), Access = FileAccess.Read };
+        string tunnelDir = Path.Combine(dataDir, "tunnel");
+        if (Directory.Exists(tunnelDir))
+            foreach (string file in Directory.GetFiles(tunnelDir))
+                yield return new FileTarget { Path = file, Name = "tunnel\\" + Path.GetFileName(file), Access = FileAccess.Read };
+    }
+
+    /// <summary>
+    /// v0.9.2 startup file healing. For every service-owned file that
+    /// EXISTS: verify its DACL against the file policy and probe that
+    /// the service can actually open it the way its consumer needs.
+    /// Deviations are repaired (DACL reset to the inherited folder
+    /// policy, ownership taken first when the DACL refuses even that),
+    /// then re-verified. Special case, the agent token file: when it
+    /// remains ACCESS-DENIED after repair it is treated as a corrupt
+    /// token store — moved aside to a timestamped forensic copy
+    /// (agent-token.txt.unreadable-*, never silently destroyed) so the
+    /// token store creates a fresh token; pairing is thereby reset and
+    /// the report says so. A sharing violation is never repaired and
+    /// never recreated: the file is reported as locked and left alone.
+    /// Every repair, reset and unresolved problem is reported through
+    /// <paramref name="report"/> in plain words. Never throws.
+    /// MUST run after <see cref="EnsurePolicy"/> (file repair inherits
+    /// the folders' repaired DACLs) and before the file consumers
+    /// initialize.
+    /// </summary>
+    public static void EnsureFilePolicy(string dataDir, Action<string> report)
+    {
+        foreach (FileTarget target in FileTargets(dataDir))
+        {
+            try { HealOneFile(target, report); }
+            catch (Exception ex)
+            {
+                try { report("DATA DIR FILE NOT REPAIRED: " + target.Name + " — the healing pass itself failed: " + ex.Message); }
+                catch (Exception) { }
+            }
+        }
+    }
+
+    private static void HealOneFile(FileTarget target, Action<string> report)
+    {
+        if (!File.Exists(target.Path)) return;
+        bool shapeOk;
+        string shapeReason;
+        try
+        {
+            var security = new FileInfo(target.Path).GetAccessControl();
+            shapeOk = IsFilePolicyCompliant(security, out shapeReason);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            // Even reading the DACL is refused — a wound by definition.
+            shapeOk = false;
+            shapeReason = "the file's permissions could not even be read (" + ex.Message + ")";
+        }
+        catch (Exception ex)
+        {
+            report("DATA DIR FILE NOT REPAIRED: " + target.Name + " — its permissions could not be checked: " + ex.Message);
+            return;
+        }
+        FileProbe probe = ProbeFile(target.Path, target.Access, out string probeDetail);
+        if (probe == FileProbe.SharingViolation)
+        {
+            report("DATA DIR FILE LEFT ALONE: " + target.Name + " is locked by another process right now (" + probeDetail + "). A lock is not a permissions wound; nothing was changed.");
+            return;
+        }
+        if (shapeOk && probe == FileProbe.Ok) return;
+        string problem = !shapeOk
+            ? shapeReason
+            : "the service could not open it (" + probeDetail + ")";
+
+        // Repair: reset the DACL to the inherited folder policy.
+        try { RepairFileDacl(target.Path); }
+        catch (Exception ex)
+        {
+            if (target.IsToken && probe == FileProbe.AccessDenied)
+            {
+                ResetUnreadableToken(target, problem + "; and its permissions could not be repaired (" + ex.Message + ")", report);
+                return;
+            }
+            report("DATA DIR FILE NOT REPAIRED: " + target.Name + " — " + problem + "; the permissions repair failed: " + ex.Message);
+            return;
+        }
+        // Re-verify: shape and openability, the same two checks.
+        bool healedShape;
+        string healedReason = "";
+        try
+        {
+            var security = new FileInfo(target.Path).GetAccessControl();
+            healedShape = IsFilePolicyCompliant(security, out healedReason);
+        }
+        catch (Exception) { healedShape = false; }
+        FileProbe healedProbe = ProbeFile(target.Path, target.Access, out string healedProbeDetail);
+        if (healedProbe == FileProbe.SharingViolation)
+        {
+            report("DATA DIR FILE LEFT ALONE: " + target.Name + " became locked by another process during repair (" + healedProbeDetail + "). Its permissions were reset; the lock itself was left alone.");
+            return;
+        }
+        if (healedShape && healedProbe == FileProbe.Ok)
+        {
+            report("DATA DIR FILE REPAIRED: " + target.Name + " — " + problem + "; its permissions were reset to follow the data folder policy and the service can open it again.");
+            return;
+        }
+        if (target.IsToken && healedProbe == FileProbe.AccessDenied)
+        {
+            ResetUnreadableToken(target, problem, report);
+            return;
+        }
+        report("DATA DIR FILE NOT REPAIRED: " + target.Name + " — " + problem +
+            "; after the permissions repair the file is still not usable (" +
+            (!healedShape ? healedReason : "the service could not open it (" + healedProbeDetail + ")") + ").");
+    }
+
+    /// <summary>
+    /// The token file remains access-denied after its DACL repair:
+    /// treat it as a corrupt token store. The unreadable file is moved
+    /// aside to a timestamped forensic copy — never silently
+    /// destroyed — so AgentTokenStore (constructed after healing)
+    /// creates a fresh token. Pairing is reset by this: previously
+    /// paired sessions must pair again, and the report line says so.
+    /// Only the access-denied path reaches here; a sharing lock never
+    /// does (see EnsureFilePolicy).
+    /// </summary>
+    private static void ResetUnreadableToken(FileTarget target, string problem, Action<string> report)
+    {
+        string forensicName = TokenFileName + ".unreadable-" + DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss");
+        string forensicPath = Path.Combine(Path.GetDirectoryName(target.Path)!, forensicName);
+        try
+        {
+            File.Move(target.Path, forensicPath);
+            report("DATA DIR FILE REPAIRED: " + target.Name + " — " + problem +
+                "; the file stayed unreadable after its permissions were repaired, so it was treated as a corrupt token store: the unreadable file was moved aside to " + forensicName +
+                " (nothing was deleted) and a fresh pairing token will be created. Pairing was reset — previously paired agent sessions must pair again.");
+        }
+        catch (Exception ex)
+        {
+            report("DATA DIR FILE NOT REPAIRED: " + target.Name + " — " + problem +
+                "; it stayed unreadable after its permissions were repaired and could not be moved aside either (" + ex.Message +
+                "). The token store will report its degraded state; pairing stays unavailable until the file can be read.");
+        }
+    }
 }
