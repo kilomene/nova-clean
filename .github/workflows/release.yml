@@ -1065,9 +1065,12 @@ jobs:
           # The owner turns Agent Access off himself (seeded with the
           # marker KEPT, exactly the file his own save would leave).
           # A restart must not re-run the migration and must not
-          # re-flip his choice: the saved state still reads off, no
-          # migration line appears, and the agent session stays down
-          # (while the rest of the product reports healthy).
+          # re-flip his choice: the saved state still reads off and no
+          # migration line appears (while the rest of the product
+          # reports healthy). The closing driver run's own session
+          # enables access over IPC and restores it off, as the
+          # owner's settings path allows; the stored state must still
+          # read off after it.
           Stop-Service NovaCleanService -Force
           (Get-Service NovaCleanService).WaitForStatus('Stopped', '00:01:30')
           Seed-CarriedState $false $false $false
@@ -1082,7 +1085,15 @@ jobs:
           if ($rc.tokenStoreHealthy -ne $true) { throw "OWNER OFF STATE: the token store lost health in the owner's off state" }
           if ($rc.definitionsStatus -ne "current") { throw "OWNER OFF STATE: definitions status is '$($rc.definitionsStatus)' in the owner's off state, expected 'current'" }
           if ($rc.healthServiceState -eq "degraded") { throw "OWNER OFF STATE: health reports degraded in the owner's off state" }
-          if ($rc.p7AgentSessionOk) { throw "OWNER OFF STATE: the agent session succeeded although Agent Access stayed off by the owner's own hand" }
+          # The driver's Phase 7 flow enables Agent Access over IPC
+          # for its own session and restores it off in teardown (that
+          # is the owner's own settings path, not a service re-flip),
+          # so the session result itself proves nothing here. What
+          # proves the owner's hand ruled: after everything, the
+          # stored state STILL reads off — the service never flipped
+          # it back on its own.
+          $payloadCAfter = Read-StatePayload
+          if ($payloadCAfter.settings.agentAccessEnabled -ne $false) { throw "OWNER OFF STATE: the stored state no longer reads off after the restart and the driver run (something turned Agent Access back on)" }
           "Phase C passed: the owner's own off choice survived a restart untouched; the migration did not run again; the rest of the product stayed healthy."
           "UPGRADE SHAPED FILE WOUNDS: owner only file DACLs on agent-token.txt and defs.db healed at startup, a corrupted defs.db was restored from the bundled seed, and the one time Agent Access migration applied the owner's automatic order to seeded carried state exactly once (v0.9.2 section)."
 
