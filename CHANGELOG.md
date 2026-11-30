@@ -2,6 +2,132 @@
 
 All notable changes to NOVA Clean are documented here.
 
+## [0.9.2] : Data directory file level self healing
+
+- **The bug (found on the owner's own PC, from the new self check
+  banner on v0.9.1).** The service ran and monitoring produced real
+  events, but the banner reported the service DEGRADED with two file
+  level wounds: the agent token store FAILED (access to
+  `C:\ProgramData\NovaClean\agent-token.txt` denied, so pairing was
+  unavailable) and the definitions state was "invalid" (the engine
+  could not read its definitions package as the current verified set).
+  Both files were upgrade carried state from the v0.9.0 install whose
+  data directory went through a morning of manual permission repair
+  (takeown to the owner, recursive icacls resets, a replace grant on
+  one log file).
+- **Root cause.** `DataDirSecurity.EnsurePolicy` repairs the data root
+  and the five policy subdirectories, but it never looked at the FILES
+  inside them. A file can carry its own DACL that shuts LocalSystem
+  out while every folder around it is perfectly in policy, and both
+  wounded files did.
+- **Fix (file level policy, `DataDirSecurity.EnsureFilePolicy`).** At
+  startup, in the `ServiceCore` constructor and BEFORE the components
+  that consume the files are built, the service now enforces the
+  policy on its own files: the thirteen data root files (the Phase 6
+  uninstall contract inventory), `definitions\defs.db` and
+  `definitions\defs.previous.db`, the startup trace in `logs`, and
+  every file present in the `quarantine` and `tunnel` folders. Each
+  existing file is checked two ways: its DACL must match the file
+  policy (inheritance from the locked parent folder enabled, effective
+  Allow set exactly SYSTEM and Administrators FullControl plus the
+  file owner's FullControl, the materialized CREATOR OWNER entry), and
+  the service must actually be able to open it the way its consumer
+  needs. Deviations are repaired the folder policy's way: the file's
+  explicit rules are stripped so it inherits the locked folder policy,
+  ownership is taken first when the DACL refuses even that, and the
+  file is then verified again. The folder policy itself is unchanged
+  and runs first, and the fail closed listener gates evaluate the
+  healed state, exactly as before.
+- **The token file's recreate rule.** If `agent-token.txt` remains
+  access denied after its permissions repair, it is treated as a
+  corrupt token store: the unreadable file is moved aside to a
+  timestamped forensic copy (`agent-token.txt.unreadable-*`, never
+  silently destroyed; the uninstaller removes the copies with the
+  product), the token store then creates a fresh token, and the repair
+  report says plainly that pairing was reset. A transient sharing
+  lock is NOT unreadability: a locked file is reported as locked and
+  left completely alone. No repair and no recreate ever happens on a
+  lock.
+- **Definitions healing.** After the file repair, if the engine still
+  reports the definitions package "invalid" or "missing", the service
+  restores the bundled seed from a pristine copy the installer now
+  keeps in the app folder (`{app}\definitions\defs-seed.db`, refreshed
+  on every install) and has the engine reload and verify it. Only a
+  verified state is reported as healed; when no bundled copy exists or
+  the restore still does not verify, the honest invalid state stands
+  and the log says so.
+- **Reporting.** Every repair, reset and unresolved problem is written
+  to the startup trace and the event log in plain words (the file,
+  what was wrong, what was done), and the self check banner reflects
+  the healed state on the next UI read, because the healing runs
+  before the consumers initialize.
+- **Second owner finding, same live session: Agent Access carried
+  state.** On his UPGRADE install the Agent Access screen showed "Not
+  running (Agent Access is disabled)" and the tunnel showed the kill
+  switch engaged, although his standing order is that Agent Access
+  connects automatically. The v0.9.1 default on flip only covered
+  FRESH state; his install upgraded over a `state.json` written in the
+  v0.9.0 broken save era, so the stored values said disabled and
+  engaged, values he never truly chose, and the upgrade faithfully
+  respected them. The fix is a ONE TIME migration
+  (`StateStore.ApplyAgentAccessAutoMigration`): when the stored state
+  loaded cleanly from an existing file and the migration marker
+  (a field inside the integrity wrapped state) is absent, the service
+  sets Agent Access on and the kill switch disengaged, persists
+  through the normal confirmed state path with the marker stamped in
+  the same save, and writes a plain event log entry saying the
+  migration applied the owner's automatic Agent Access order to
+  carried state. It can never run twice. After the migration the
+  owner's own hand on the switches rules and nothing flips them
+  again. Fresh installs keep the v0.9.1 defaults and are not flipped,
+  and a state file that fails its integrity check is never migrated:
+  the fail safe stands until the owner re configures.
+- **Third owner finding, same session: the scan rate made visible.**
+  A Full Scan over 592,606 files on his Dell "feels kinda slow", and
+  the Scan Running screen showed only a bare count, so slow was a
+  feeling with no number. The service's scan status now carries the
+  measured scan rate (files per second over a rolling 30 second
+  window of real progress samples, `ScanRateTracker`) and an
+  estimated seconds remaining derived from that rate and the
+  remaining count, and the Scan Running screen shows both, with the
+  remaining time labelled an estimate. When the rate cannot be
+  computed yet (the scan just started, or the count has not moved)
+  the service sends no figure and the screen says the rate is still
+  measuring instead of inventing one. Display only: no engine or
+  scan behavior changed.
+- **Regression coverage.** New unit tests pin the file policy shape
+  (the policy shape compliant; the owner only severed DACL refused; a
+  broad principal ACE refused; a missing Administrators entry refused;
+  a stranger user's ACE refused) and the healing rules on disk (an
+  owner only DACL on the token file is repaired in place with its
+  content intact; a token file that stays unreadable is moved to its
+  forensic copy and the store recreates healthy; a sharing locked
+  token file is left alone). The release gate gains an upgrade shaped
+  section (SMOKE 5.6/6): after the owner context section, the gate
+  wounds `agent-token.txt` and `definitions\defs.db` with owner only
+  DACLs (SYSTEM denied, folders left in policy), restarts the service,
+  and asserts both files were repaired, the token store reports
+  healthy, the definitions report the verified seed as current, the
+  agent listener is up, and the self check data shows no degradation
+  from these two items. A second restart with a corrupted defs.db
+  content proves the bundled seed restore end to end. The same
+  section seeds the pre migration carried state before the wound
+  restart (Agent Access off, kill switch engaged, migration marker
+  removed, integrity HMAC recomputed with the data dir's own key) and
+  asserts the migration ran exactly once, the saved state reads on
+  and disengaged with the marker applied, and the listener came up
+  after healing; a final phase turns Agent Access off as the owner
+  would, restarts, and asserts the choice survived untouched with no
+  second migration. Further unit tests pin the migration (carried off
+  state flipped once and persisted with its marker; the owner's
+  later choices never re flipped; fresh installs untouched) and the
+  scan rate math (rate from synthetic progress samples; zero elapsed
+  and zero count edges yield no rate; the rolling window baseline;
+  the estimate edges). The "before"
+  evidence for the section is the owner's own v0.9.1 Dell, whose self
+  check banner showed exactly the two failures the section asserts
+  against.
+
 ## [0.9.1] — Owner-PC fixes: CREATOR OWNER materialization + agent token store containment
 
 - **The bug (found on the owner's own PC, from the installed service's
