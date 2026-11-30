@@ -35,6 +35,8 @@ public sealed class ScanManager
     private readonly StateStore _state;
     private readonly object _lock = new object();
     private ScanStatusResult _status = new ScanStatusResult { State = "idle", Message = "No scan has run yet." };
+    /// <summary>v0.9.2: measured scan rate over a rolling window of real progress (ScanRateTracker); reset at every scan start, fed from SetStatus, cleared whenever the scan is not running.</summary>
+    private readonly ScanRateTracker _rateTracker = new ScanRateTracker();
     private CancellationTokenSource? _scanCts;
     private Timer? _scheduleTimer;
 
@@ -120,6 +122,7 @@ public sealed class ScanManager
             if (_status.State == "running")
                 throw new InvalidOperationException("A scan is already running.");
             _scanCts = new CancellationTokenSource();
+            _rateTracker.Reset();
             _status = new ScanStatusResult
             {
                 State = "running",
@@ -797,12 +800,34 @@ public sealed class ScanManager
 
     private void SetStatus(Action<ScanStatusResult> update)
     {
-        lock (_lock) { update(_status); }
+        lock (_lock)
+        {
+            update(_status);
+            // v0.9.2: keep the measured scan rate honest on every
+            // status change. While running, feed the tracker the real
+            // cumulative count and publish the rate and the derived
+            // estimate (both null while they cannot be computed yet);
+            // in any other state the fields are cleared, so a finished
+            // scan never shows a stale rate.
+            if (_status.State == "running")
+            {
+                _rateTracker.AddSample(DateTimeOffset.UtcNow, _status.FilesScanned);
+                double? rate = _rateTracker.TryGetRate(out double measured) ? measured : null;
+                _status.ScanRateFilesPerSecond = rate;
+                _status.ScanEtaSeconds = ScanRateTracker.EstimateRemainingSeconds(rate, _status.FilesScanned, _status.FilesTotal);
+            }
+            else
+            {
+                _status.ScanRateFilesPerSecond = null;
+                _status.ScanEtaSeconds = null;
+            }
+        }
     }
 
     private static ScanStatusResult Clone(ScanStatusResult s) => new ScanStatusResult
     {
         State = s.State, Mode = s.Mode, FilesScanned = s.FilesScanned, FilesTotal = s.FilesTotal,
+        ScanRateFilesPerSecond = s.ScanRateFilesPerSecond, ScanEtaSeconds = s.ScanEtaSeconds,
         CurrentPath = s.CurrentPath, StartedAtUtc = s.StartedAtUtc, FinishedAtUtc = s.FinishedAtUtc,
         Message = s.Message, Detections = s.Detections,
         FilesErrored = s.FilesErrored, DirectoriesInaccessible = s.DirectoriesInaccessible,
